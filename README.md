@@ -1,12 +1,60 @@
 # Aroha Bank • Integrated banking sandbox
 
-Use fictional IDs and unique demo credentials only. Run docker compose up -d --wait and powershell -NoProfile -File ./start-api.ps1 from banking-dev. Visit http://127.0.0.1:18080/ after startup. Rebuild frontend/dist with npm.cmd run build in frontend after UI changes.
+Use fictional IDs and unique demo credentials only. On a new computer, follow First-time setup below first. Run docker compose up -d --wait and powershell -NoProfile -File ./start-api.ps1 from banking-dev. Visit http://127.0.0.1:18080/ after startup. Rebuild frontend/dist with npm.cmd run build in frontend after UI changes.
 
 Choose Create a demo account. Enter an ID of 4–40 letters, digits, periods, hyphens or underscores and a 15–128 character password. Add the displayed secret manually in a time-based authenticator (SHA1, six digits, 30 seconds). Confirm with the current code. A rejected enrollment requires a new setup key. Each code works once, so wait for a new one before another login. The previous 30-second code is also accepted to allow for slow typing or small clock drift. Keep .env private and intact. Loss of AROHA_KEY prevents existing logins. Save the recovery key shown once after registration. Forgot password requires that key plus a fresh authenticator code. A reset rotates the key and revokes all sessions. Existing accounts can generate a key under Security. Lost authenticator recovery is unavailable.
 
 Public enrollment creates customers only. Balances are calculated from simulated journal entries. Identity and security events persist in PostgreSQL. Sessions and the 15-attempt per minute shared limiter are single-process. The local HTTP server has no TLS. Do not deploy or expose it. Use separate secrets management, TLS, secure cookies, distributed throttling, authenticator recovery and independent review before considering real use.
 
 node smoke.mjs exercises the running server and leaves one random demo customer per run.
+
+## First-time setup
+
+You need Windows, Docker Desktop, Node.js 24 and Eclipse Temurin JDK 21 installed in its default folder. Start Docker Desktop, then run these steps in one PowerShell window from banking-dev.
+
+1. Create a private .env with random local secrets. Do this once and keep the file. The database keeps its first password, and existing logins need the same AROHA_KEY.
+
+```powershell
+if (Test-Path .env) { throw '.env already exists. Keep it.' }
+function New-Bytes($n) { $b = New-Object byte[] $n; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b); ,$b }
+function New-Password { [BitConverter]::ToString((New-Bytes 24)).Replace('-','') }
+@("POSTGRES_PASSWORD=$(New-Password)", "REDIS_PASSWORD=$(New-Password)", "AROHA_KEY=$([Convert]::ToBase64String((New-Bytes 32)))") | Set-Content .env -Encoding ascii
+```
+
+2. Start the database.
+
+```powershell
+docker compose up -d --wait
+```
+
+3. Build the web pages.
+
+```powershell
+npm.cmd --prefix frontend ci
+npm.cmd --prefix frontend run build
+```
+
+4. Build the server. This downloads Maven and runs the backend tests.
+
+```powershell
+$env:JAVA_HOME = (Get-ChildItem 'C:\Program Files\Eclipse Adoptium' -Directory -Filter 'jdk-21*')[0].FullName
+$env:POSTGRES_PASSWORD = ((Get-Content .env | Where-Object { $_ -match '^POSTGRES_PASSWORD=' }) -split '=',2)[1]
+.\backend\mvnw.cmd -f backend/pom.xml package
+```
+
+If this stops with "Cannot start maven from wrapper", use another temporary folder and run step 4 again in the same window.
+
+```powershell
+$env:TEMP = $env:TMP = (New-Item -ItemType Directory -Force .tools\tmp).FullName
+```
+
+5. Start the app and open http://127.0.0.1:18080/.
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File ./start-api.ps1
+```
+
+After that, double-click Start Aroha Bank.cmd to start everything. If Windows blocks scripts, use the command in step 5 instead.
 
 ## Local access and testing
 

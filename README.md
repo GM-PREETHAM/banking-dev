@@ -2,7 +2,9 @@
 
 [![Tests](https://github.com/GM-PREETHAM/banking-dev/actions/workflows/tests.yml/badge.svg)](https://github.com/GM-PREETHAM/banking-dev/actions/workflows/tests.yml)
 
-A banking demo that runs on your own computer. Customers open accounts, move money and take out loans. Staff approve requests, and administrators close each business day and see the books balance. All money is simulated.
+**Live demo: [aroha-ledger.onrender.com](https://aroha-ledger.onrender.com)**. Pick customer, staff or admin, with no sign-up. It sleeps when nobody is using it, so the first visit can take a minute or two.
+
+A banking demo you can try online or run on your own computer. Customers open accounts, move money and take out loans. Staff approve requests, and administrators close each business day and see the books balance. All money is simulated.
 
 ![Customer overview with balance, accounts and monthly money in and out](docs/overview.png)
 

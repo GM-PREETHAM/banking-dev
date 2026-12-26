@@ -2,12 +2,14 @@ import {useState,useEffect,type ReactNode,type FormEvent} from 'react'
 import {Aperture, ArrowRight, Eye, EyeOff, ShieldCheck, LockKeyhole, LogOut, History, Moon, Sun} from 'lucide-react'
 import './access.css'
 
+import Qr from './Qr'
 import {Center,Alerts,post,type Profile} from './Center'
 export function Access({children}:{children:(name:string,role:string)=>ReactNode}){
  const [recover,forgot]=useState(false),[recovery,save]=useState('')
  const [profile,set]=useState<Profile|null>(null),[busy,wait]=useState(true),[register,mode]=useState(false)
  const [otp,challenge]=useState(false),[secret,key]=useState(''),[error,warn]=useState(''),[open,toggle]=useState(false)
- const [length,count]=useState(0),[history,show]=useState(false),[dark,theme]=useState(false)
+ const [length,count]=useState(0),[history,show]=useState(false),[dark,theme]=useState(()=>{try{return localStorage.getItem('aroha-theme')==='dark'}catch{return false}}),[login,remember]=useState('')
+ useEffect(()=>{try{localStorage.setItem('aroha-theme',dark?'dark':'light')}catch{/* Storage can be blocked. The theme still works for this visit. */}},[dark])
  async function load(){
   const res=await fetch('/api/me')
   set(res.ok?await res.json():null)
@@ -37,7 +39,7 @@ export function Access({children}:{children:(name:string,role:string)=>ReactNode
    if(result.recovery)save(result.recovery)
    if(recover){forgot(false);reset();return}
    if(otp){reset();await load()}
-   else {challenge(true);key(result.setup||'')}
+   else {challenge(true);key(result.setup||'');remember(String(values.login).trim().toLowerCase())}
   }catch{reset();warn('Connection interrupted. Please try again.')}
   finally{wait(false)}
  }
@@ -57,9 +59,9 @@ export function Access({children}:{children:(name:string,role:string)=>ReactNode
  </div><div className="panel">
  <div className="tag"><LockKeyhole size={16}/> LOCAL DEMO</div>
  <h1>{recover?'Reset password':otp?'Verify your sign-in':register?'Create your login':'Welcome back'}</h1>
- <p>{recover?'Use your saved recovery key and a fresh authenticator code.':otp?secret?'Add this setup key to your authenticator app as a time-based account named Aroha.':'Enter the current code from your authenticator app.':register?'Use fictional details and a unique demo password.':'Sign in to your Aroha Bank demo account.'}</p>
+ <p>{recover?'Use your saved recovery key and a fresh authenticator code.':otp?secret?'Scan this code with your authenticator app, or type in the key below as a time-based account.':'Enter the current code from your authenticator app.':register?'Use fictional details and a unique demo password.':'Sign in to your Aroha Bank demo account.'}</p>
  <form onSubmit={submit} key={String(otp)+register+recover}>
- {otp?<>{secret&&<code>{secret}</code>}<label htmlFor="code">Authenticator code</label><input id="code" name="code" autoComplete="one-time-code" inputMode="numeric" required pattern="[0-9]{6}" maxLength={6} placeholder="6 digits" autoFocus/><small>{secret?'Finish within 5 minutes.':'Use a fresh code within 3 minutes.'}</small></>:<>
+ {otp?<>{secret&&<><Qr login={login} secret={secret}/><code>{secret}</code></>}<label htmlFor="code">Authenticator code</label><input id="code" name="code" autoComplete="one-time-code" inputMode="numeric" required pattern="[0-9]{6}" maxLength={6} placeholder="6 digits" autoFocus/><small>{secret?'Finish within 5 minutes.':'Use a fresh code within 3 minutes.'}</small></>:<>
  <label htmlFor="login">Login ID</label><input id="login" autoComplete="username" name="login" pattern="[a-zA-Z0-9._\-]{4,40}" title="4–40 letters, numbers, periods, underscores or hyphens" required placeholder="Enter your login ID"/>
  <label htmlFor="password">{recover?'New password':'Password'}</label><div className="pass"><input id="password" name="password" required minLength={15} maxLength={128} type={open?'text':'password'} autoComplete={register||recover?'new-password':'current-password'} onChange={e=>count(e.target.value.length)} placeholder="Enter your password"/><button type="button" aria-label={open?'Hide password':'Show password'} onClick={()=>toggle(!open)}><View size={19}/></button></div>
   {recover&&<><label>Recovery key<input type="password" name="recovery" required autoComplete="off"/></label><label>Authenticator code<input name="code" required pattern="[0-9]{6}" inputMode="numeric"/></label></>}

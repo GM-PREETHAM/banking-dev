@@ -52,3 +52,4 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid 
 .kyc .primary{margin:12px 0;width:auto}
 .kyc button[aria-label]{padding:9px}
 @media(max-width:750px){.kyc form{grid-template-columns:1fr}.kyc h2{font-size:15px}}
+.qr{display:block;width:190px;height:190px;margin:14px auto;border-radius:12px;border:1px solid #c4d3d7}

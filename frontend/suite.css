@@ -16,3 +16,22 @@ dialog::backdrop{background:#031e2bb0}
 .night dialog{background:#133340;color:white}
 button:disabled{opacity:.65;cursor:wait}
 @media(max-width:700px){.banktabs button{padding:10px;font-size:13px}.suite .intro{gap:10px}.suite .line{flex-wrap:wrap}}
+.suite details .primary{margin-bottom:4px}
+.suite .line .actions a,.suite .line .actions button{font-size:13px;font-weight:700;padding:9px 12px;border-radius:9px;text-decoration:none;background:#def2ed;color:#135c54}
+.flow{--in:#0b8a75;--out:#d9730d;--grid:#e3eaec;--tip:#ffffff}
+.night .flow{--in:#1fa38b;--out:#d9772b;--grid:#2b4d5a;--tip:#0b2029}
+.flow i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px}
+.flow i.in,.bar.in{background:var(--in)}.flow i.out,.bar.out{background:var(--out)}
+.legend{display:flex;gap:16px;font-size:13px;font-weight:600}
+.plot{position:relative;height:170px;margin:22px 0 0 48px}
+.gridline{position:absolute;left:0;right:0;border-top:1px solid var(--grid)}
+.gridline span{position:absolute;right:calc(100% + 8px);top:-9px;font-size:12px;white-space:nowrap;opacity:.75}
+.columns{position:absolute;inset:0;display:flex}
+.month{position:relative;flex:1;display:flex;align-items:flex-end;justify-content:center;gap:2px;border-radius:8px}
+.month:hover,.month:focus-visible{background:#12877614}
+.month:focus-visible{outline:3px solid #249b98}
+.bar{width:min(24px,34%);border-radius:4px 4px 0 0}
+.months{display:flex;margin:8px 0 0 48px;font-size:12px;opacity:.75}.months span{flex:1;text-align:center}
+.tip{position:absolute;z-index:2;top:0;left:calc(50% + 12px);background:var(--tip);border:1px solid var(--grid);border-radius:10px;padding:10px 12px;font-size:12px;line-height:1.8;white-space:nowrap;pointer-events:none;box-shadow:0 6px 20px #0b202926}
+.tip.left{left:auto;right:calc(50% + 12px)}.tip b,.tip span{display:block}
+.suite .grid{align-items:start}

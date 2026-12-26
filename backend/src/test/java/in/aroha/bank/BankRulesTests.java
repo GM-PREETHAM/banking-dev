@@ -20,6 +20,7 @@ import org.springframework.test.context.ActiveProfiles;
 @ActiveProfiles("test")
 class BankRulesTests {
     @Autowired Bank bank;
+    @Autowired Ledger ledger;
     @Autowired Identity identity;
     @Autowired Kyc kyc;
     @Autowired Factor factor;
@@ -56,7 +57,7 @@ class BankRulesTests {
     /** Sends one command and returns its request ID. */
     UUID send(UUID user, String action, String source, String target, String amount, UUID ref, String code) throws Exception {
         UUID key = UUID.randomUUID();
-        var result = bank.command(user::toString, new Bank.Command(key, action, source, target, amount, ref, code));
+        var result = bank.command(user::toString, new BankCommand(key, action, source, target, amount, ref, code, null));
         assertNull(result.get("error"));
         return key;
     }
@@ -65,7 +66,7 @@ class BankRulesTests {
     void staffDecision(String action, UUID ref) throws Exception { send(staff, action, null, null, null, ref, null); }
     void product(String action, UUID ref) throws Exception { send(customer, action, savings, null, null, ref, null); }
     void fund(String amount) throws Exception { staffDecision("Approve", request("Deposit", amount)); }
-    void refused(org.junit.jupiter.api.function.Executable action) { assertThrows(Bank.Invalid.class, action); }
+    void refused(org.junit.jupiter.api.function.Executable action) { assertThrows(Invalid.class, action); }
     void passDays(UUID ref, int days) { db.update("update instruction set due=due-? where id=?", days, ref); }
 
     /** Current code, with the replay marker cleared so one test can use several. */
@@ -75,7 +76,7 @@ class BankRulesTests {
     }
 
     void balance(String expected, String account) {
-        assertEquals(0, new BigDecimal(expected).compareTo(bank.balance(account)), () -> "Balance was " + bank.balance(account));
+        assertEquals(0, new BigDecimal(expected).compareTo(ledger.balance(account)), () -> "Balance was " + ledger.balance(account));
     }
 
     @Test
@@ -94,7 +95,7 @@ class BankRulesTests {
     @Test
     void repeatedRequestIdIsRejected() throws Exception {
         fund("100");
-        var command = new Bank.Command(UUID.randomUUID(), "FD", savings, null, "10", null, null);
+        var command = new BankCommand(UUID.randomUUID(), "FD", savings, null, "10", null, null, null);
         bank.command(customer::toString, command);
         refused(() -> bank.command(customer::toString, command));
         balance("90", savings);
@@ -113,7 +114,7 @@ class BankRulesTests {
         send(customer, "Transfer", savings, current, "400.25", null, code);
         balance("599.75", savings);
         balance("400.25", current);
-        var replay = bank.command(customer::toString, new Bank.Command(UUID.randomUUID(), "Transfer", savings, current, "1", null, code));
+        var replay = bank.command(customer::toString, new BankCommand(UUID.randomUUID(), "Transfer", savings, current, "1", null, code, null));
         assertNotNull(replay.get("error"));
         String next = freshCode();
         refused(() -> send(customer, "Transfer", savings, current, "600", null, next));
@@ -153,7 +154,7 @@ class BankRulesTests {
             var results = new ArrayList<Future<Boolean>>();
             for (int i = 0; i < attempts; i++) results.add(pool.submit(() -> {
                 start.await();
-                try { request("FD", "300"); return true; } catch (Bank.Invalid e) { return false; }
+                try { request("FD", "300"); return true; } catch (Invalid e) { return false; }
             }));
             start.countDown();
             int accepted = 0;
@@ -171,7 +172,7 @@ class BankRulesTests {
         refused(() -> product("Collect", fd));
         passDays(fd, 90);
         product("Collect", fd);
-        balance("500", savings);
+        balance("503.21", savings); // 200 at 6.5% for 90 days earns 3.21
         refused(() -> product("Collect", fd));
     }
 
@@ -189,7 +190,7 @@ class BankRulesTests {
         refused(() -> product("Collect", rd));
         passDays(rd, 30);
         product("Collect", rd);
-        balance("300", savings);
+        balance("302.96", savings); // 100 at 6% for 90 + 60 + 30 days earns 2.96
     }
 
     @Test
@@ -201,6 +202,47 @@ class BankRulesTests {
         product("Repay", loan);
         balance("0", savings);
         refused(() -> product("Repay", loan));
+    }
+
+    @Test
+    void loanInterestGrowsWithDaysHeld() throws Exception {
+        UUID loan = request("Loan", "1000");
+        staffDecision("Approve", loan);
+        passDays(loan, 30);
+        refused(() -> product("Repay", loan)); // Principal is covered, interest is not
+        balance("1000", savings);
+        fund("10");
+        product("Repay", loan);
+        balance("1.78", savings); // 1000 at 10% for 30 days costs 8.22
+    }
+
+    @Test
+    void productsOpenedBeforeInterestKeepTheirTerms() throws Exception {
+        fund("500");
+        UUID fd = request("FD", "200");
+        db.update("update instruction set rate=0 where id=?", fd);
+        passDays(fd, 90);
+        product("Collect", fd);
+        balance("500", savings);
+    }
+
+    void payee(UUID owner, String action, String name, String target, UUID ref) throws Exception {
+        bank.command(owner::toString, new BankCommand(UUID.randomUUID(), action, null, target, null, ref, null, name));
+    }
+
+    @Test
+    void payeesArePrivateAndChecked() throws Exception {
+        UUID other = person("CUSTOMER", "verified");
+        String theirs = open(other, "Savings");
+        refused(() -> payee(customer, "Save payee", "Me", current, null));
+        refused(() -> payee(customer, "Save payee", "Nobody", "999999999999", null));
+        refused(() -> payee(customer, "Save payee", "<b>", theirs, null));
+        payee(customer, "Save payee", "Ravi", theirs, null);
+        refused(() -> payee(customer, "Save payee", "Again", theirs, null));
+        UUID saved = db.queryForObject("select id from payee where owner=?", UUID.class, customer);
+        refused(() -> payee(other, "Remove payee", null, null, saved));
+        payee(customer, "Remove payee", null, null, saved);
+        assertEquals(0, db.queryForObject("select count(*) from payee where owner=?", Integer.class, customer));
     }
 
     @Test

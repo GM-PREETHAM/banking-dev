@@ -1,12 +1,30 @@
-# Aroha Bank • Integrated banking sandbox
+# Aroha Bank
 
-Use fictional IDs and unique demo credentials only. On a new computer, follow First-time setup below first. Run docker compose up -d --wait and powershell -NoProfile -File ./start-api.ps1 from banking-dev. Visit http://127.0.0.1:18080/ after startup. Rebuild frontend/dist with npm.cmd run build in frontend after UI changes.
+[![Tests](https://github.com/GM-PREETHAM/banking-dev/actions/workflows/tests.yml/badge.svg)](https://github.com/GM-PREETHAM/banking-dev/actions/workflows/tests.yml)
 
-Choose Create a demo account. Enter an ID of 4–40 letters, digits, periods, hyphens or underscores and a 15–128 character password. Add the displayed secret manually in a time-based authenticator (SHA1, six digits, 30 seconds). Confirm with the current code. A rejected enrollment requires a new setup key. Each code works once, so wait for a new one before another login. The previous 30-second code is also accepted to allow for slow typing or small clock drift. Keep .env private and intact. Loss of AROHA_KEY prevents existing logins. Save the recovery key shown once after registration. Forgot password requires that key plus a fresh authenticator code. A reset rotates the key and revokes all sessions. Existing accounts can generate a key under Security. Lost authenticator recovery is unavailable.
+A banking demo that runs on your own computer. Customers open accounts, move money and take out loans. Staff approve requests, and administrators see the books balance. All money is simulated.
 
-Public enrollment creates customers only. Balances are calculated from simulated journal entries. Identity and security events persist in PostgreSQL. Sessions and the 15-attempt per minute shared limiter are single-process. The local HTTP server has no TLS. Do not deploy or expose it. Use separate secrets management, TLS, secure cookies, distributed throttling, authenticator recovery and independent review before considering real use.
+![Customer overview with balance, accounts and monthly money in and out](docs/overview.png)
 
-node smoke.mjs exercises the running server and leaves one random demo customer per run.
+## Features
+
+- **Double-entry ledger.** Balances are calculated from an append-only journal that the database refuses to edit or delete.
+- **Two-step sign-in.** Passwords use Argon2. Authenticator codes work once, and setup is a QR code scan.
+- **Four roles.** Customers, staff, administrators and security reviewers each see their own screens. Nobody can approve their own request.
+- **Payments.** Deposits, withdrawals, instant transfers and saved payees. Money leaving an account by withdrawal or transfer needs a fresh code.
+- **Loans and deposits.** Loans, fixed deposits and recurring deposits with simple interest.
+- **Statements and reports.** PDF and CSV statements, a monthly chart and a trial balance.
+- **Risk alerts.** High-value payments, rapid requests, repeated failed sign-ins and new browsers are flagged for review.
+
+| Payments and saved payees | Staff approvals |
+|---|---|
+| ![Transfer form with a saved payee](docs/payments.png) | ![Staff list of requests to approve](docs/staff.png) |
+| **Authenticator setup** | **Dark mode** |
+| ![QR code for authenticator setup](docs/authenticator.png) | ![Customer overview in dark mode](docs/overview-dark.png) |
+
+## Built with
+
+Java 21, Spring Boot 4, Spring Security, PostgreSQL 17 and Flyway on the server. React 19, TypeScript and Vite in the browser. Tests use JUnit and Playwright.
 
 ## First-time setup
 
@@ -56,17 +74,88 @@ powershell -NoProfile -ExecutionPolicy Bypass -File ./start-api.ps1
 
 After that, double-click Start Aroha Bank.cmd to start everything. If Windows blocks scripts, use the command in step 5 instead.
 
-## Local access and testing
+## Try it
 
-From banking-dev, a trusted operator with local Docker database access can run powershell -File ./invite.ps1 -Role STAFF (or ADMIN or SECURITY). Protect the single-use code like a password. It expires in 15 minutes. Open Create a demo account, expand Have a staff invitation and enter the code before enrollment. All roles use the same login form and TOTP. Staff manage the shared demo branch. ADMIN and SECURITY share the security inbox. Reviewers cannot clear their own alerts. Privileged identities currently share the demo customer identity table.
+Use made-up details only. Open a private browser window for the second user, because tabs in one window share a sign-in.
 
-Security lists active browser sessions and allows remote logout. Browser labels are derived from user-agent strings and do not establish device identity. The server limits inactivity to 10 minutes and caps sessions at eight hours. Account alerts cover repeated failures, new browser labels and password resets. High-value and rapid requests generate alerts.
+1. Choose Create a demo account, scan the QR code with an authenticator app and enter the current code. Save the recovery key, which is shown once.
+2. Submit made-up details under Profile.
+3. Create a staff invitation. In the private window, create another account and enter it under Have a staff invitation. Each invitation works once and lasts 15 minutes. Use ADMIN or SECURITY for the other roles.
 
-Contact confirmation uses fictional @example.test addresses and 00000-prefixed ten-digit numbers only. The latest two-minute code per channel is written to .tools/demo-email.txt or .tools/demo-mobile.txt. Files can retain expired codes. No messages are sent. These flags have no authentication or recovery authority.
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File ./invite.ps1 -Role STAFF
+```
 
-Run node verify.mjs from frontend with Edge installed for local browser integration tests. This creates fictional records including role accounts, reviews a test alert and replaces the simulated outbox files. Use --layout to capture only public screens. Screenshots are stored in .tools. Run test suites separately to avoid the shared local rate limit.
+4. As staff, approve the profile under Verification.
+5. As the customer, refresh and open a Savings account. As staff, activate it under Accounts.
+6. As the customer, request a deposit under Payments. As staff, approve it under Requests.
 
-## Development
+## Tests
+
+The backend tests cover approvals, overdrafts, simultaneous requests, transfers, interest, payees, account status and sign-in lockout. GitHub runs them and builds the web pages on every push.
+
+With the app running and Edge installed, these check it end to end. Leave a minute between them because sign-in attempts are limited. They add made-up records to the database.
+
+```powershell
+node smoke.mjs
+```
+
+```powershell
+Set-Location frontend; node verify.mjs; Set-Location ..
+```
+
+```powershell
+Set-Location frontend; node verify.mjs --kyc; Set-Location ..
+```
+
+Add --layout to capture only the public screens. Set AROHA_URL to test another local port. Screenshots are stored in .tools.
+
+## Limits
+
+This is a sandbox, not a bank. Do not put it online or enter real details. It has no HTTPS, and one limit of 15 sign-in or payment-code attempts a minute is shared by everyone. It would also need managed secrets, secure cookies, recovery for a lost authenticator and an independent security review.
+
+## Technical notes
+
+### Where the banking rules live
+
+| Class | Job |
+|---|---|
+| Bank | API entry point. Checks the role, blocks repeated requests and runs one change at a time |
+| Ledger | Journal entries and balances |
+| Payments | New accounts, cash requests, transfers, new products and alerts |
+| Products, Interest | Repayments, installments, maturity and interest |
+| Payees | Saved transfer recipients |
+| StaffDesk | Account status and approvals |
+| BankView | Read-only data for each screen |
+
+### Money and interest
+
+- Amounts are exact decimals in INR. Each journal row has one debit and one credit, and every change happens in one transaction under a shared PostgreSQL lock. That suits one local branch, not high volume.
+- Withdrawal funds are checked again at approval and are not reserved.
+- Products run for 90 days with simple interest on a 365-day year: loans 10%, fixed deposits 6.5%, recurring deposits 6%. A product keeps the rate it was opened with, and products opened before interest was added stay at zero.
+- Loans charge interest for the days held and are repaid in full. Recurring deposits take equal payments on days 0, 30 and 60, and earn interest from those scheduled dates even if a payment is late.
+- Deposits are collected by hand from day 90. There is no early withdrawal, automatic payment or default handling.
+
+### Sign-in and sessions
+
+- Login IDs have 4 to 40 characters and passwords 15 to 128. Codes use SHA1, six digits and 30 seconds. The previous code is also accepted, for slow typing or small clock drift.
+- A password reset needs the recovery key and a fresh code, and signs out every session. Keep .env, because existing logins need its AROHA_KEY.
+- Sessions end after 10 minutes without activity or eight hours in total. Browser names come from the user agent and do not prove which device it is.
+- Contact checks accept only @example.test addresses and numbers starting 00000. Codes are written to .tools, and nothing is sent.
+
+### Profile checks
+
+Staff share one queue and can approve a profile or ask for changes. No documents or identity numbers are collected, and an approved profile cannot be edited.
+
+### Storage
+
+Flyway manages the aroha_phase1 schema in PostgreSQL on 127.0.0.1 port 15432. Redis is included for future use and holds no data yet.
+
+### Currency converter
+
+frontend/rates.json is a dated snapshot from https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@latest/v1/currencies/inr.min.json . The app filters positive rates by browser-supported currencies. Estimates use amount × target rate ÷ source rate. Country shortcuts use Windows region data and may omit territories or secondary currencies. No live quotes, fees, settlement or payment instructions. Review and refresh the snapshot before relying on estimates.
+
+### Rebuilding after changes
 
 Import backend/pom.xml in Spring Tools as an existing Maven project. Use Java 21, the local profile and POSTGRES_PASSWORD from the private .env. Keep this file out of Git. After editing Java, rebuild from banking-dev with the local PostgreSQL container running.
 
@@ -78,38 +167,6 @@ $env:SPRING_PROFILES_ACTIVE = 'local'
 .\.tools\apache-maven-3.10.2\bin\mvn.cmd -f backend/pom.xml package
 ```
 
-The package command also runs the backend tests (approvals, overdrafts, simultaneous requests, transfers, loan and deposit terms, account status and sign-in lockout). They need the PostgreSQL container and use a separate aroha_test schema, so demo data is not touched. Close the server window before rebuilding, because Windows locks the running JAR.
+The package command also runs the backend tests (approvals, overdrafts, simultaneous requests, transfers, loan and deposit terms, interest, payees, account status and sign-in lockout). They need the PostgreSQL container and use a separate aroha_test schema, so demo data is not touched. Close the server window before rebuilding, because Windows locks the running JAR.
 
 The project-local Maven distribution is ignored by Git. On another computer use the backend Maven wrapper. Run npm.cmd ci and npm.cmd run build in frontend to reproduce the web build.
-
-## Storage
-
-Flyway manages aroha_phase1 in banking on 127.0.0.1 port 15432. Each account references one customer, one branch and one currency. Each staff member references one branch. INR has two decimal places. No balance is writable. Future journal entries must balance in each currency, use exact amounts in minor units and support unique request references and reversals. Redis is reserved for later sessions.
-
-## Conversion
-
-frontend/rates.json is a dated snapshot from https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@latest/v1/currencies/inr.min.json . The app filters positive rates by browser-supported currencies. Estimates use amount × target rate ÷ source rate. Country shortcuts use Windows region data and may omit territories or secondary currencies. No live quotes, fees, settlement or payment instructions. Review and refresh the snapshot before relying on estimates.
-
-
-
-## Phase 3 • Fictional KYC workflow
-
-Use Complete your profile to submit simulated details. Staff with a STAFF invitation review the shared queue, request corrections with feedback or approve a demo. Refresh the status using the circular arrow. Decisions and revisions persist. A verified demo profile cannot be edited. No document scans, government identifiers or real verification services are used. All staff in this single-branch demo share the pending queue. Never enter sensitive data.
-
-Run node verify.mjs --kyc from frontend against the running app to test with four new fictional identities. Test records remain in the database.
-
-
-## Phases 4–11 • Integrated demo
-
-Start Docker Desktop, then in banking-dev run docker compose up -d --wait and powershell -NoProfile -File ./start-api.ps1. Open http://127.0.0.1:18080/. Use separate browser profiles for simultaneous roles. The same browser profile shares cookies across tabs.
-
-1. Register as customer and save your recovery key. Submit fictional information in Profile.
-2. Generate a one-use invitation with powershell -File ./invite.ps1 -Role STAFF. Use Create a demo account and expand the invitation field in another browser profile. Enroll a separate authenticator entry. In Verification approve the pending KYC.
-3. Refresh customer Overview, request Savings or Current. Staff activate in Accounts. Each customer can hold one live account of each type.
-4. Customer Payments submits cash requests. Staff approve or decline under Requests. Withdrawal funds are checked again at approval and are not reserved. Transfers are immediate to another active demo account. Withdrawals and transfers need a fresh TOTP. Export customer Statement as CSV.
-5. Products simulate zero-interest 90-day terms. Loans require approval and full manual repayment. FD locks principal. RD has equal contributions at inception and after 30 and 60 days. Collect manually from day 90 after all contributions. No automatic scheduling, interest, underwriting, default handling or early redemption.
-6. ADMIN invitations enable report CSV exports, recent actions and the alert inbox. SECURITY invitations enable alert review. High-value requests from INR 50,000 and three requests within five minutes create review alerts. These rules do not establish fraud or prevent all suspicious transfers.
-
-The journal stores one positive exact decimal amount per debit/credit pair. The posting view presents debit as negative and credit as positive. Writes use one transaction and a shared PostgreSQL advisory lock for the demo. Repeated command UUIDs are rejected. This design is for one local branch, not high throughput or real funds. No external payment rails, live rates, reversals, regulatory reporting or audited production controls.
-
-Run node verify.mjs --kyc from frontend to repeat the integrated test. This creates persistent synthetic data including cash, product and transfer entries. The suite uses Edge for workflows and authenticated API requests for financial assertions. Backend tests cover maturity, simultaneous requests, transfers between customers and account closure. Heavy load and export downloads need further testing. Set AROHA_URL to run smoke.mjs or verify.mjs against another local port.

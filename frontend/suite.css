@@ -1,0 +1,18 @@
+.banktabs{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:22px}
+.banktabs button,.suite .actions button,.suite .row button{background:#def2ed;color:#135c54}
+.banktabs button[aria-pressed=true]{background:#105655;color:white}
+.suite .row,.suite .actions{flex-wrap:wrap}
+.suite section{min-width:0;overflow-wrap:anywhere}
+.suite input:not([type=checkbox]),.suite select{display:block;width:100%;border:1px solid #99aeae;border-radius:10px;padding:12px;margin-top:8px}
+.suite label{color:inherit}
+.suite .field input,.suite .field select{width:46%;margin:0;border:none}
+.scroll{overflow:auto}
+table{width:100%;text-align:left;border-collapse:collapse;font-size:13px}
+th,td{padding:14px;border-bottom:1px solid #a7bbbb55}
+th{text-transform:capitalize}
+.suite a{color:inherit}
+dialog{width:min(390px,92vw);padding:28px;border:none;border-radius:18px;color:#133340;overflow-wrap:anywhere}
+dialog::backdrop{background:#031e2bb0}
+.night dialog{background:#133340;color:white}
+button:disabled{opacity:.65;cursor:wait}
+@media(max-width:700px){.banktabs button{padding:10px;font-size:13px}.suite .intro{gap:10px}.suite .line{flex-wrap:wrap}}

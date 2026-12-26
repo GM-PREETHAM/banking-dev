@@ -8,6 +8,8 @@ A banking demo you can try online or run on your own computer. Customers open ac
 
 ![Customer overview with balance, accounts and monthly money in and out](docs/overview.png)
 
+**[How it works](docs/how-it-works.md)** follows one payment from the click to the ledger, with diagrams.
+
 ## Features
 
 - **Double-entry ledger.** Balances are calculated from an append-only journal that the database refuses to edit or delete.
@@ -47,7 +49,7 @@ You need Windows, Docker Desktop, Node.js 24 and Eclipse Temurin JDK 21 installe
 if (Test-Path .env) { throw '.env already exists. Keep it.' }
 function New-Bytes($n) { $b = New-Object byte[] $n; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b); ,$b }
 function New-Password { [BitConverter]::ToString((New-Bytes 24)).Replace('-','') }
-@("POSTGRES_PASSWORD=$(New-Password)", "REDIS_PASSWORD=$(New-Password)", "AROHA_KEY=$([Convert]::ToBase64String((New-Bytes 32)))") | Set-Content .env -Encoding ascii
+@("POSTGRES_PASSWORD=$(New-Password)", "AROHA_KEY=$([Convert]::ToBase64String((New-Bytes 32)))") | Set-Content .env -Encoding ascii
 ```
 
 2. Start the database.
@@ -186,7 +188,7 @@ Staff share one queue and can approve a profile or ask for changes. No documents
 
 ### Storage
 
-Flyway manages the aroha_phase1 schema in PostgreSQL on 127.0.0.1 port 15432. Redis is included for future use and holds no data yet.
+Flyway manages the aroha_phase1 schema in PostgreSQL on 127.0.0.1 port 15432.
 
 ### Currency converter
 

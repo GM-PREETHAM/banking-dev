@@ -20,10 +20,11 @@ import org.springframework.web.bind.annotation.*;
 class Identity {
     private final JdbcTemplate db;
     private final Factor factor;
+    private final Notices notices;
     private final Argon2PasswordEncoder passwords = new Argon2PasswordEncoder(16,32,1,65536,3);
     private final String dummy = passwords.encode(UUID.randomUUID().toString());
     private final Deque<Long> attempts = new ArrayDeque<>();
-    Identity(JdbcTemplate db, Factor factor) { this.db=db; this.factor=factor; }
+    Identity(JdbcTemplate db, Factor factor, Notices notices) { this.db=db; this.factor=factor; this.notices=notices; }
 
     record Input(String login,String password,String invitation) {}
     record Check(String code) {}
@@ -135,6 +136,7 @@ class Identity {
         UUID device=UUID.randomUUID();
         db.update("insert into device_session(id,owner_id,label) values(?,?,?)",device,p.id(),label);
         audit(p.id(),"Signed in");
+        if(p.hash()==null && role.equals("CUSTOMER"))notices.tell(p.id(),"New sign-in from "+label+".");
         session.invalidate();
         req.getSession(true).setAttribute("device",device);
         var context=SecurityContextHolder.createEmptyContext();

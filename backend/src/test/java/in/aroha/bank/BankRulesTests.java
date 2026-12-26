@@ -5,24 +5,30 @@ import static org.junit.jupiter.api.Assertions.*;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.*;
 import java.util.concurrent.*;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.annotation.Import;
 import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.util.AopTestUtils;
+import org.springframework.test.util.ReflectionTestUtils;
 
 /** Each test enrolls its own customer and staff member in the aroha_test schema. */
 @SpringBootTest
 @ActiveProfiles("test")
+@Import(CleanSchema.class)
 class BankRulesTests {
     @Autowired Bank bank;
     @Autowired Ledger ledger;
     @Autowired Identity identity;
     @Autowired Kyc kyc;
+    @Autowired EndOfDay endOfDay;
     @Autowired Factor factor;
     @Autowired JdbcTemplate db;
 
@@ -32,11 +38,27 @@ class BankRulesTests {
 
     @BeforeEach
     void setUp() throws Exception {
+        clearAttempts();
         secret = factor.random(20);
         customer = person("CUSTOMER", "verified");
         staff = person("STAFF", "pending");
         savings = open(customer, "Savings");
         current = open(customer, "Current");
+    }
+
+    /** The attempt limit is shared by the whole app, so tests that send many codes start it again. */
+    void clearAttempts() {
+        ((Deque<?>) ReflectionTestUtils.getField((Object) AopTestUtils.getTargetObject(identity), "attempts")).clear();
+    }
+
+    @Test
+    void attemptsAreLimitedPerMinute() {
+        for (int i = 0; i < 15; i++) assertFalse(identity.limited());
+        assertTrue(identity.limited());
+    }
+
+    static BankCommand command(UUID key, String action, String source, String target, String amount, UUID ref, String code, String name) {
+        return new BankCommand(key, action, source, target, amount, ref, code, name, action.equals("Loan") ? "3" : null, null, null);
     }
 
     UUID person(String role, String kycStatus) throws Exception {
@@ -57,7 +79,7 @@ class BankRulesTests {
     /** Sends one command and returns its request ID. */
     UUID send(UUID user, String action, String source, String target, String amount, UUID ref, String code) throws Exception {
         UUID key = UUID.randomUUID();
-        var result = bank.command(user::toString, new BankCommand(key, action, source, target, amount, ref, code, null));
+        var result = bank.command(user::toString, command(key, action, source, target, amount, ref, code, null));
         assertNull(result.get("error"));
         return key;
     }
@@ -95,7 +117,7 @@ class BankRulesTests {
     @Test
     void repeatedRequestIdIsRejected() throws Exception {
         fund("100");
-        var command = new BankCommand(UUID.randomUUID(), "FD", savings, null, "10", null, null, null);
+        var command = command(UUID.randomUUID(), "FD", savings, null, "10", null, null, null);
         bank.command(customer::toString, command);
         refused(() -> bank.command(customer::toString, command));
         balance("90", savings);
@@ -114,7 +136,7 @@ class BankRulesTests {
         send(customer, "Transfer", savings, current, "400.25", null, code);
         balance("599.75", savings);
         balance("400.25", current);
-        var replay = bank.command(customer::toString, new BankCommand(UUID.randomUUID(), "Transfer", savings, current, "1", null, code, null));
+        var replay = bank.command(customer::toString, command(UUID.randomUUID(), "Transfer", savings, current, "1", null, code, null));
         assertNotNull(replay.get("error"));
         String next = freshCode();
         refused(() -> send(customer, "Transfer", savings, current, "600", null, next));
@@ -135,13 +157,19 @@ class BankRulesTests {
     }
 
     @Test
-    void withdrawalFundsAreCheckedAgainAtApproval() throws Exception {
+    void pendingWithdrawalsHoldMoney() throws Exception {
         fund("100");
         UUID first = send(customer, "Withdrawal", savings, null, "80", null, freshCode());
-        UUID second = send(customer, "Withdrawal", savings, null, "80", null, freshCode());
-        staffDecision("Approve", first);
-        refused(() -> staffDecision("Approve", second));
-        balance("20", savings);
+        balance("100", savings);
+        assertEquals(0, new BigDecimal("20").compareTo(ledger.available(savings)));
+        String code = freshCode();
+        refused(() -> send(customer, "Withdrawal", savings, null, "30", null, code));
+        refused(() -> request("FD", "30"));
+        staffDecision("Decline", first);
+        assertEquals(0, new BigDecimal("100").compareTo(ledger.available(savings)));
+        UUID second = send(customer, "Withdrawal", savings, null, "100", null, freshCode());
+        staffDecision("Approve", second);
+        balance("0", savings);
     }
 
     @Test
@@ -205,12 +233,12 @@ class BankRulesTests {
     }
 
     @Test
-    void loanInterestGrowsWithDaysHeld() throws Exception {
+    void loansFromBeforeEmisStillRepayInOnePayment() throws Exception {
         UUID loan = request("Loan", "1000");
+        db.update("update instruction set term=null where id=?", loan);
         staffDecision("Approve", loan);
         passDays(loan, 30);
         refused(() -> product("Repay", loan)); // Principal is covered, interest is not
-        balance("1000", savings);
         fund("10");
         product("Repay", loan);
         balance("1.78", savings); // 1000 at 10% for 30 days costs 8.22
@@ -227,7 +255,7 @@ class BankRulesTests {
     }
 
     void payee(UUID owner, String action, String name, String target, UUID ref) throws Exception {
-        bank.command(owner::toString, new BankCommand(UUID.randomUUID(), action, null, target, null, ref, null, name));
+        bank.command(owner::toString, command(UUID.randomUUID(), action, null, target, null, ref, null, name));
     }
 
     @Test
@@ -296,5 +324,202 @@ class BankRulesTests {
         assertEquals(-1, Factor.match(key, "287082", 3));
         assertEquals(-1, Factor.match(key, "287082", 0));
         assertEquals(-1, Factor.match(key, null, 1));
+    }
+
+    void closeDays(int days) {
+        for (int i = 0; i < days; i++) endOfDay.run(null, 1);
+        for (var row : ledger.reconcile()) assertEquals(true, row.get("ok"), row::toString);
+    }
+
+    LocalDate today() { return ledger.today(); }
+
+    boolean told(UUID person, String text) {
+        return db.queryForObject("select count(*)>0 from notice where owner=? and message like ?", Boolean.class, person, "%" + text + "%");
+    }
+
+    @Test
+    void emisFollowTheStandardFormula() throws Exception {
+        assertEquals(new BigDecimal("8791.59"), Loans.emi(new BigDecimal("100000"), new BigDecimal("10"), 12));
+        UUID loan = request("Loan", "10000");
+        staffDecision("Approve", loan);
+        var plan = db.queryForList("select * from loan_installment where loan=? order by no", loan);
+        assertEquals(3, plan.size());
+        assertEquals(new BigDecimal("83.33"), plan.getFirst().get("interest"));
+        assertEquals(0, new BigDecimal("10000").compareTo(db.queryForObject("select sum(principal) from loan_installment where loan=?", BigDecimal.class, loan)));
+        for (String term : List.of("0", "5", "", "x"))
+            refused(() -> bank.command(customer::toString, new BankCommand(UUID.randomUUID(), "Loan", savings, null, "5000", null, null, null, term, null, null)));
+        refused(() -> request("Loan", "999"));
+    }
+
+    @Test
+    void endOfDayCollectsEmisUntilTheLoanIsClosed() throws Exception {
+        fund("500");
+        UUID loan = request("Loan", "10000");
+        staffDecision("Approve", loan);
+        closeDays(93);
+        assertEquals("settled", db.queryForObject("select state from instruction where id=?", String.class, loan));
+        assertTrue(told(customer, "Loan EMI 3"));
+        BigDecimal interest = db.queryForObject("select sum(interest) from loan_installment where loan=?", BigDecimal.class, loan);
+        BigDecimal savingsInterest = db.queryForObject("select coalesce(sum(amount),0) from instruction where owner=? and operation='Interest'", BigDecimal.class, customer);
+        balance(new BigDecimal("500").subtract(interest).add(savingsInterest).toPlainString(), savings);
+    }
+
+    @Test
+    void missedEmisGetOneLateFeeAndCanBePaidLater() throws Exception {
+        UUID loan = request("Loan", "9000");
+        staffDecision("Approve", loan);
+        send(customer, "Withdrawal", savings, null, "9000", null, freshCode());
+        LocalDate due = today().plusMonths(1);
+        while (today().isBefore(due.plusDays(3))) closeDays(1);
+        assertEquals(new BigDecimal("100.00"), db.queryForObject("select fee from loan_installment where loan=? and no=1", BigDecimal.class, loan));
+        assertTrue(told(customer, "late fee"));
+        refused(() -> product("Pay EMI", loan));
+        db.update("update instruction set state='declined' where owner=? and operation='Withdrawal'", customer);
+        product("Pay EMI", loan);
+        assertNotNull(db.queryForObject("select paid from loan_installment where loan=? and no=1", LocalDate.class, loan));
+        assertTrue(ledger.exists("select 1 from journal where ref=? and memo='Late fee'", loan));
+    }
+
+    @Test
+    void closingALoanEarlyChargesOnlyTheDaysUsed() throws Exception {
+        UUID loan = request("Loan", "10000");
+        staffDecision("Approve", loan);
+        fund("100");
+        closeDays(10);
+        product("Repay", loan);
+        BigDecimal interest = db.queryForObject("select amount from journal where ref=? and memo='Loan interest'", BigDecimal.class, loan);
+        assertEquals(new BigDecimal("27.40"), interest); // 10000 at 10% for 10 days
+        closeDays(1);
+    }
+
+    @Test
+    void endOfDayHandlesDepositsWithoutTheCustomer() throws Exception {
+        fund("1000");
+        UUID fd = request("FD", "200"), rd = request("RD", "100");
+        closeDays(90);
+        assertEquals(2, db.queryForObject("select count(*) from instruction where id in (?,?) and state='settled'", Integer.class, fd, rd));
+        assertTrue(told(customer, "fixed deposit matured"));
+        assertTrue(told(customer, "Savings interest"));
+        assertTrue(ledger.balance(savings).compareTo(new BigDecimal("1006.17")) > 0);
+    }
+
+    @Test
+    void savingsInterestIsPaidOnceAtMonthEnd() throws Exception {
+        while (today().getDayOfMonth() != 1) closeDays(1);
+        fund("36500"); // Earns exactly 3.00 a day at 3%
+        int days = today().lengthOfMonth();
+        closeDays(days - 1);
+        balance("36500", savings);
+        closeDays(1);
+        balance(String.valueOf(36500 + 3 * days), savings);
+        closeDays(1);
+        balance(String.valueOf(36500 + 3 * days), savings);
+    }
+
+    @Test
+    void reversalsNeedTwoPeopleAndPostTheOppositeEntry() throws Exception {
+        UUID admin = person("ADMIN", "pending"), other = person("CUSTOMER", "verified");
+        String theirs = open(other, "Savings");
+        fund("1000");
+        UUID transfer = send(customer, "Transfer", savings, theirs, "400", null, freshCode());
+        refused(() -> bank.command(staff::toString, command(UUID.randomUUID(), "Reverse", null, null, null, transfer, null, "x")));
+        UUID reversal = UUID.randomUUID();
+        bank.command(staff::toString, command(reversal, "Reverse", null, null, null, transfer, null, "Sent to the wrong person"));
+        refused(() -> bank.command(staff::toString, command(UUID.randomUUID(), "Reverse", null, null, null, transfer, null, "Trying twice")));
+        refused(() -> staffDecision("Approve", reversal));
+        balance("600", savings);
+        send(admin, "Approve reversal", null, null, null, reversal, null);
+        balance("1000", savings);
+        balance("0", theirs);
+        assertEquals(2, db.queryForObject("select count(*) from journal where ref in (?,?)", Integer.class, transfer, reversal));
+        assertEquals("reversed", db.queryForObject("select state from instruction where id=?", String.class, transfer));
+        assertTrue(told(other, "reversed"));
+        refused(() -> send(admin, "Approve reversal", null, null, null, reversal, null));
+    }
+
+    @Test
+    void reversalCannotOverdrawAndCanBeDeclined() throws Exception {
+        UUID admin = person("ADMIN", "pending");
+        UUID deposit = request("Deposit", "500");
+        staffDecision("Approve", deposit);
+        request("FD", "400");
+        UUID reversal = UUID.randomUUID();
+        bank.command(staff::toString, command(reversal, "Reverse", null, null, null, deposit, null, "Cash was miscounted"));
+        refused(() -> send(admin, "Approve reversal", null, null, null, reversal, null));
+        send(admin, "Decline reversal", null, null, null, reversal, null);
+        balance("100", savings);
+        assertEquals("approved", db.queryForObject("select state from instruction where id=?", String.class, deposit));
+    }
+
+    @Test
+    void newRecipientsAndDailyTotalsAreLimited() throws Exception {
+        UUID other = person("CUSTOMER", "verified");
+        String theirs = open(other, "Savings");
+        fund("400000");
+        send(customer, "Transfer", savings, theirs, "6000", null, freshCode());
+        String a = freshCode();
+        refused(() -> send(customer, "Transfer", savings, theirs, "4000.01", null, a));
+        payee(customer, "Save payee", "Ravi", theirs, null);
+        String b = freshCode();
+        refused(() -> send(customer, "Transfer", savings, theirs, "20000", null, b));
+        closeDays(1);
+        for (int i = 0; i < 4; i++) send(customer, "Transfer", savings, theirs, "49999", null, freshCode());
+        String c = freshCode();
+        refused(() -> send(customer, "Transfer", savings, theirs, "5", null, c));
+        send(customer, "Transfer", savings, current, "100000", null, freshCode()); // Own accounts are exempt
+        closeDays(1);
+    }
+
+    @Test
+    void largeTransfersHoldMoneyUntilStaffApprove() throws Exception {
+        UUID other = person("CUSTOMER", "verified");
+        String theirs = open(other, "Savings");
+        fund("100000");
+        payee(customer, "Save payee", "Ravi", theirs, null);
+        closeDays(1);
+        UUID transfer = send(customer, "Transfer", savings, theirs, "60000", null, freshCode());
+        balance("0", theirs);
+        assertEquals(0, new BigDecimal("40000").compareTo(ledger.available(savings)));
+        staffDecision("Approve", transfer);
+        balance("60000", theirs);
+        balance("40000", savings);
+        assertTrue(told(other, "You received ₹60,000.00"));
+    }
+
+    void schedule(String target, String amount, LocalDate start, String every, int times) throws Exception {
+        var result = bank.command(customer::toString, new BankCommand(UUID.randomUUID(), "Schedule payment", savings, target, amount, null,
+            freshCode(), null, String.valueOf(times), start.toString(), every));
+        assertNull(result.get("error"));
+    }
+
+    @Test
+    void scheduledPaymentsRunOnTheirDatesAndReportFailures() throws Exception {
+        UUID other = person("CUSTOMER", "verified");
+        String theirs = open(other, "Savings");
+        fund("250");
+        refused(() -> schedule(theirs, "100", today().plusDays(2), "Week", 3)); // Not a trusted payee yet
+        payee(customer, "Save payee", "Ravi", theirs, null);
+        closeDays(1);
+        refused(() -> schedule(theirs, "100", today(), "Week", 3));
+        schedule(theirs, "100", today().plusDays(1), "Week", 3);
+        refused(() -> send(staff, "Close", savings, null, null, null, null));
+        closeDays(1);
+        balance("100", theirs);
+        closeDays(14);
+        assertEquals("finished", db.queryForObject("select state from schedule where owner=?", String.class, customer));
+        assertEquals(2, db.queryForObject("select count(*) from instruction where owner=? and schedule is not null", Integer.class, customer));
+        assertTrue(told(customer, "was not sent. There was not enough available money."));
+    }
+
+    @Test
+    void onlyAdministratorsCloseTheDay() throws Exception {
+        LocalDate before = today();
+        for (UUID person : List.of(customer, staff))
+            refused(() -> bank.command(person::toString, new BankCommand(UUID.randomUUID(), "End of day", null, null, null, null, null, null, "1", null, null)));
+        assertEquals(before, today());
+        UUID admin = person("ADMIN", "pending");
+        bank.command(admin::toString, new BankCommand(UUID.randomUUID(), "End of day", null, null, null, null, null, null, "30", null, null));
+        assertEquals(before.plusDays(30), today());
+        assertEquals(30, db.queryForObject("select count(*) from day_close where closed_by=? and balanced", Integer.class, admin));
     }
 }

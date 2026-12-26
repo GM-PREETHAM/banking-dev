@@ -2,7 +2,7 @@
 
 [![Tests](https://github.com/GM-PREETHAM/banking-dev/actions/workflows/tests.yml/badge.svg)](https://github.com/GM-PREETHAM/banking-dev/actions/workflows/tests.yml)
 
-A banking demo that runs on your own computer. Customers open accounts, move money and take out loans. Staff approve requests, and administrators see the books balance. All money is simulated.
+A banking demo that runs on your own computer. Customers open accounts, move money and take out loans. Staff approve requests, and administrators close each business day and see the books balance. All money is simulated.
 
 ![Customer overview with balance, accounts and monthly money in and out](docs/overview.png)
 
@@ -11,13 +11,22 @@ A banking demo that runs on your own computer. Customers open accounts, move mon
 - **Double-entry ledger.** Balances are calculated from an append-only journal that the database refuses to edit or delete.
 - **Two-step sign-in.** Passwords use Argon2. Authenticator codes work once, and setup is a QR code scan.
 - **Four roles.** Customers, staff, administrators and security reviewers each see their own screens. Nobody can approve their own request.
-- **Payments.** Deposits, withdrawals, instant transfers and saved payees. Money leaving an account by withdrawal or transfer needs a fresh code.
-- **Loans and deposits.** Loans, fixed deposits and recurring deposits with simple interest.
-- **Statements and reports.** PDF and CSV statements, a monthly chart and a trial balance.
+- **End-of-day processing.** An administrator closes the day, or 30 days at once. Savings interest is added, EMIs and scheduled payments are collected, deposits mature, and the ledger is checked against the product records.
+- **Holds.** Money for a pending withdrawal or large transfer is locked until staff decide, so it cannot be spent twice.
+- **Maker-checker.** Transfers of ₹50,000 or more to someone else wait for staff. Reversals are asked for by staff and decided by an administrator.
+- **Reversals.** Mistakes are corrected with an opposite entry. The original always stays in the journal.
+- **Fraud limits.** Daily transfer and withdrawal limits, and a lower limit for new recipients until the next business day.
+- **Loans with EMIs.** Each installment is split into principal and interest, with a late fee when missed and early repayment.
+- **Payments and deposits.** Transfers, saved payees, scheduled payments, fixed deposits and recurring deposits. Withdrawals, transfers and new schedules need a fresh code.
+- **Receipts, notifications and search.** Every payment has a reference number, a status and a PDF receipt. Statements can be searched, filtered and saved as PDF or CSV.
 - **Risk alerts.** High-value payments, rapid requests, repeated failed sign-ins and new browsers are flagged for review.
 
-| Payments and saved payees | Staff approvals |
+| End of day | Loan repayment plan |
 |---|---|
+| ![Administrator closing the business day with ledger checks](docs/end-of-day.png) | ![Loan with its EMI plan](docs/products.png) |
+| **Statement search** | **Receipt** |
+| ![Statement filtered by a search](docs/statement.png) | ![Receipt with a reference number and status](docs/receipt.png) |
+| **Payments and saved payees** | **Staff approvals** |
 | ![Transfer form with a saved payee](docs/payments.png) | ![Staff list of requests to approve](docs/staff.png) |
 | **Authenticator setup** | **Dark mode** |
 | ![QR code for authenticator setup](docs/authenticator.png) | ![Customer overview in dark mode](docs/overview-dark.png) |
@@ -89,10 +98,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -File ./invite.ps1 -Role STAFF
 4. As staff, approve the profile under Verification.
 5. As the customer, refresh and open a Savings account. As staff, activate it under Accounts.
 6. As the customer, request a deposit under Payments. As staff, approve it under Requests.
+7. Take a loan under Products and approve it as staff. Then sign in as an ADMIN, open End of day and choose Close 30 days. Go back to the customer to see interest, notifications and, once a month has passed, the first EMI.
 
 ## Tests
 
-The backend tests cover approvals, overdrafts, simultaneous requests, transfers, interest, payees, account status and sign-in lockout. GitHub runs them and builds the web pages on every push.
+The backend tests cover approvals, holds, limits, reversals, simultaneous requests, EMIs, late fees, scheduled payments, end-of-day processing, interest, account status and sign-in lockout. GitHub runs them and builds the web pages on every push.
 
 With the app running and Edge installed, these check it end to end. Leave a minute between them because sign-in attempts are limited. They add made-up records to the database.
 
@@ -121,9 +131,14 @@ This is a sandbox, not a bank. Do not put it online or enter real details. It ha
 | Class | Job |
 |---|---|
 | Bank | API entry point. Checks the role, blocks repeated requests and runs one change at a time |
-| Ledger | Journal entries and balances |
-| Payments | New accounts, cash requests, transfers, new products and alerts |
-| Products, Interest | Repayments, installments, maturity and interest |
+| Ledger | Journal entries, balances, holds and the ledger checks |
+| EndOfDay, DayClock | Closes business days, by hand or automatically |
+| Payments, Limits | New accounts, cash requests, transfers, new products, alerts and fraud limits |
+| Loans | EMI plans, collection, late fees and early repayment |
+| Products, Interest | Recurring and fixed deposits, maturity and interest |
+| Schedules | Payments sent on future dates |
+| Reversals | Opposite entries, with a second person deciding |
+| Notices | Messages shown to customers |
 | Payees | Saved transfer recipients |
 | StaffDesk | Account status and approvals |
 | BankView | Read-only data for each screen |
@@ -131,10 +146,18 @@ This is a sandbox, not a bank. Do not put it online or enter real details. It ha
 ### Money and interest
 
 - Amounts are exact decimals in INR. Each journal row has one debit and one credit, and every change happens in one transaction under a shared PostgreSQL lock. That suits one local branch, not high volume.
-- Withdrawal funds are checked again at approval and are not reserved.
-- Products run for 90 days with simple interest on a 365-day year: loans 10%, fixed deposits 6.5%, recurring deposits 6%. A product keeps the rate it was opened with, and products opened before interest was added stay at zero.
-- Loans charge interest for the days held and are repaid in full. Recurring deposits take equal payments on days 0, 30 and 60, and earn interest from those scheduled dates even if a payment is late.
-- Deposits are collected by hand from day 90. There is no early withdrawal, automatic payment or default handling.
+- Available money is the balance less pending withdrawals and transfers. Every debit is checked against it.
+- A day is limited to ₹2,00,000 of transfers and ₹1,00,000 of withdrawals. A new recipient can receive ₹10,000 a day until the business day after they are saved as a payee. Transfers between a customer's own accounts are exempt.
+- Loans charge 10% a year over 3, 6 or 12 EMIs, using the standard reducing-balance formula. A missed EMI is tried again every day and gets one ₹100 fee. Repaying early charges interest only for the days used.
+- Fixed deposits (6.5%) and recurring deposits (6%) run for 90 days with simple interest on a 365-day year. A product keeps the rate it was opened with, and products opened before interest was added stay at zero.
+- Savings earn 3% a year on each day's closing balance, paid at month end. Loans from before EMIs were added are still repaid in one payment. Recurring deposits take equal payments on days 0, 30 and 60, and earn interest from those scheduled dates even if a payment is late.
+- Deposits cannot be closed early, and a loan that stays unpaid is not written off.
+
+### The business day
+
+The bank keeps its own business date, shown at the top of each screen. Closing a day accrues savings interest, moves the date forward, pays matured deposits, collects EMIs and installments, sends scheduled payments and then compares the ledger with the product records. Each result is kept in the list of closed days.
+
+If the business date is behind the calendar, the app closes the missing days when it starts and once an hour. Closing days by hand moves the date ahead, and it then stays there until the calendar catches up. Closed days cannot be undone.
 
 ### Sign-in and sessions
 
@@ -167,6 +190,6 @@ $env:SPRING_PROFILES_ACTIVE = 'local'
 .\.tools\apache-maven-3.10.2\bin\mvn.cmd -f backend/pom.xml package
 ```
 
-The package command also runs the backend tests (approvals, overdrafts, simultaneous requests, transfers, loan and deposit terms, interest, payees, account status and sign-in lockout). They need the PostgreSQL container and use a separate aroha_test schema, so demo data is not touched. Close the server window before rebuilding, because Windows locks the running JAR.
+The package command also runs the backend tests listed above. They need the PostgreSQL container and use a separate aroha_test schema, which is emptied on each run, so demo data is not touched. Close the server window before rebuilding, because Windows locks the running JAR.
 
 The project-local Maven distribution is ignored by Git. On another computer use the backend Maven wrapper. Run npm.cmd ci and npm.cmd run build in frontend to reproduce the web build.

@@ -21,9 +21,14 @@ class Bank {
     private final Payments payments;
     private final Products products;
     private final Payees payees;
+    private final Schedules schedules;
+    private final Reversals reversals;
+    private final EndOfDay endOfDay;
+    private final Notices notices;
 
     Bank(JdbcTemplate db, Ledger ledger, Identity auth, BankView view, StaffDesk staffDesk,
-            Payments payments, Products products, Payees payees) {
+            Payments payments, Products products, Payees payees, Schedules schedules,
+            Reversals reversals, EndOfDay endOfDay, Notices notices) {
         this.db = db;
         this.ledger = ledger;
         this.auth = auth;
@@ -32,6 +37,10 @@ class Bank {
         this.payments = payments;
         this.products = products;
         this.payees = payees;
+        this.schedules = schedules;
+        this.reversals = reversals;
+        this.endOfDay = endOfDay;
+        this.notices = notices;
     }
 
     @ExceptionHandler(Invalid.class)
@@ -55,17 +64,35 @@ class Bank {
     Map<String, String> command(Principal user, @RequestBody BankCommand c) throws Exception {
         UUID id = UUID.fromString(user.getName());
         check(c.key() != null, "Missing request ID.");
-        // One change at a time in this single-branch sandbox, so balance checks cannot race.
-        db.execute("select pg_advisory_xact_lock(782419)");
+        ledger.lock();
         check(!ledger.exists("select 1 from bank_command where id=?", c.key()), "Already processed. Refresh to see the result.");
 
-        if (role(id).equals("STAFF")) staffDesk.handle(id, c);
-        else if (!customerCommand(id, c))
-            return Map.of("error", "Use a fresh authenticator code or wait for the attempt limit to reset.");
+        boolean accepted = true;
+        switch (role(id)) {
+            case "STAFF" -> staffDesk.handle(id, c);
+            case "ADMIN" -> adminCommand(id, c);
+            default -> accepted = customerCommand(id, c);
+        }
+        if (!accepted) return Map.of("error", "Use a fresh authenticator code or wait for the attempt limit to reset.");
 
         db.update("insert into bank_command(id,actor,action) values(?,?,?)", c.key(), id, c.action());
         auth.audit(id, "Banking · " + c.action());
         return Map.of("ok", "true");
+    }
+
+    @PostMapping("/seen")
+    Map<String, String> seen(Principal user) {
+        notices.markSeen(UUID.fromString(user.getName()));
+        return Map.of("ok", "true");
+    }
+
+    private void adminCommand(UUID id, BankCommand c) {
+        switch (c.action()) {
+            case "End of day" -> endOfDay.run(id, c.termNumber());
+            case "Approve reversal" -> reversals.decide(id, c.ref(), true);
+            case "Decline reversal" -> reversals.decide(id, c.ref(), false);
+            default -> throw new Invalid("Invalid administrator action.");
+        }
     }
 
     /** Returns false only when an authenticator code is refused. */
@@ -76,11 +103,13 @@ class Bank {
             case "Open" -> payments.open(id, c.target());
             case "Save payee" -> payees.save(id, c);
             case "Remove payee" -> payees.remove(id, c);
+            case "Cancel schedule" -> schedules.cancel(id, c.ref());
             default -> {
                 check(ledger.exists("select 1 from account where customer_id=? and account_number=? and status='active'", id, c.source()),
                     "Select your active account.");
                 switch (c.action()) {
-                    case "Repay", "Collect", "Installment" -> products.service(id, c);
+                    case "Repay", "Pay EMI", "Collect", "Installment" -> products.service(id, c);
+                    case "Schedule payment" -> { return schedules.create(id, c); }
                     default -> { return payments.request(id, c); }
                 }
             }

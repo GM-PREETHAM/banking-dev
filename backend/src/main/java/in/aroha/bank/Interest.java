@@ -10,6 +10,7 @@ final class Interest {
     static final int RD_INSTALLMENTS = 3;
     /** Yearly percentages for new products. Each product keeps the rate it was opened with. */
     static final Map<String, BigDecimal> RATES = Map.of(
+        "Savings", new BigDecimal("3.00"),
         "Loan", new BigDecimal("10.00"),
         "FD", new BigDecimal("6.50"),
         "RD", new BigDecimal("6.00"));
@@ -21,7 +22,7 @@ final class Interest {
             .divide(BigDecimal.valueOf(36500), 2, RoundingMode.HALF_UP);
     }
 
-    /** Loans accrue for each day held. Deposits earn the full term on their scheduled dates. */
+    /** Loans without EMIs accrue for each day held. Deposits earn the full term on their scheduled dates. */
     static BigDecimal on(String operation, BigDecimal amount, BigDecimal rate, int daysHeld) {
         return switch (operation) {
             case "Loan" -> simple(amount, rate, Math.max(daysHeld, 0));

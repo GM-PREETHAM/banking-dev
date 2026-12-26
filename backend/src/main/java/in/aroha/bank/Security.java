@@ -21,6 +21,7 @@ class Security {
             .requestMatchers("/api/me","/api/exit","/api/revoke","/api/recovery","/api/contact","/api/confirm").authenticated()
             .requestMatchers("/api/kyc").hasRole("CUSTOMER")
             .requestMatchers("/api/cases").hasRole("STAFF")
+            .requestMatchers("/api/bank/seen").hasRole("CUSTOMER")
             .requestMatchers("/api/bank").hasAnyRole("CUSTOMER","STAFF","ADMIN")
             .anyRequest().denyAll())
             .logout(l -> l.disable())

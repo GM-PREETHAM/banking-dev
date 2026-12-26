@@ -1,5 +1,5 @@
 import {useState} from 'react'
-import type {Entry} from './Suite'
+import {asDate,dayOf,type Entry} from './types'
 const MONTHS=6
 const exact=new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR'})
 const short=new Intl.NumberFormat('en-IN',{notation:'compact',maximumFractionDigits:1})
@@ -9,16 +9,16 @@ function ceiling(n:number){
  return [1,2,3,4,6,8,10].map(m=>m*unit).find(v=>v>=n)!
 }
 /** Money in and out by month. Moves between the customer's own accounts are left out. */
-export default function Flow({entries,own}:{entries:Entry[],own:string[]}){
+export default function Flow({entries,own,today}:{entries:Entry[],own:string[],today:string}){
  const [active,point]=useState(-1)
- const now=new Date()
+ const now=today?asDate(today):new Date()
  const months=Array.from({length:MONTHS},(_,i)=>{
   const d=new Date(now.getFullYear(),now.getMonth()-MONTHS+1+i,1)
   return {year:d.getFullYear(),month:d.getMonth(),label:d.toLocaleString('en-IN',{month:'short'}),long:d.toLocaleString('en-IN',{month:'long',year:'numeric'}),in:0,out:0}
  })
  for(const e of entries){
   if(own.includes(e.other))continue
-  const d=new Date(e.posted),m=months.find(x=>x.year===d.getFullYear()&&x.month===d.getMonth())
+  const d=asDate(dayOf(e)),m=months.find(x=>x.year===d.getFullYear()&&x.month===d.getMonth())
   if(m){if(e.delta>0)m.in+=e.delta;else m.out-=e.delta}
  }
  const peak=Math.max(...months.flatMap(m=>[m.in,m.out]))

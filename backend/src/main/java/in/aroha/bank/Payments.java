@@ -13,15 +13,18 @@ import org.springframework.stereotype.Component;
 class Payments {
     private static final Set<String> OPERATIONS = Set.of("Deposit", "Withdrawal", "Transfer", "Loan", "FD", "RD");
     private static final BigDecimal MAXIMUM = BigDecimal.valueOf(1000000);
-    private static final BigDecimal HIGH_VALUE = BigDecimal.valueOf(50000);
     private final JdbcTemplate db;
     private final Ledger ledger;
     private final Identity auth;
+    private final Limits limits;
+    private final Notices notices;
 
-    Payments(JdbcTemplate db, Ledger ledger, Identity auth) {
+    Payments(JdbcTemplate db, Ledger ledger, Identity auth, Limits limits, Notices notices) {
         this.db = db;
         this.ledger = ledger;
         this.auth = auth;
+        this.limits = limits;
+        this.notices = notices;
     }
 
     void open(UUID owner, String kind) {
@@ -41,25 +44,43 @@ class Payments {
         BigDecimal amount = amount(c.amount());
         boolean transfer = action.equals("Transfer");
         boolean deposit = Set.of("FD", "RD").contains(action);
-        boolean immediate = transfer || deposit;
+        boolean loan = action.equals("Loan");
+        if (loan) Loans.checkTerms(amount, c.termNumber());
 
         if (transfer || action.equals("Withdrawal")) {
-            if (auth.limited() || auth.blocked(owner) || !auth.fresh(owner, c.code())) return false;
-            check(ledger.balance(c.source()).compareTo(amount) >= 0, "Insufficient funds.");
+            if (!codeAccepted(owner, c.code())) return false;
+            check(ledger.available(c.source()).compareTo(amount) >= 0, "Insufficient available funds.");
         }
         if (transfer) check(!c.source().equals(c.target()) && ledger.isActive(c.target()), "Enter another active demo account.");
+        if (transfer || action.equals("Withdrawal")) {
+            String problem = limits.problem(owner, action, c.target(), amount);
+            check(problem == null, problem);
+        }
+        // Large transfers to other people wait for a staff member to approve them.
+        boolean immediate = deposit || transfer && (ledger.owns(owner, c.target()) || amount.compareTo(Limits.APPROVAL_FROM) < 0);
 
         db.update("""
-            insert into instruction(id,owner,operation,source,target,amount,state,due,paid,rate)
-            values(?,?,?,?,?,?,?,case when ? then current_date+90 end,?,?)
+            insert into instruction(id,owner,operation,source,target,amount,state,due,paid,rate,term)
+            values(?,?,?,?,?,?,?,case when ? then bank_date()+90 end,?,?,?)
             """, c.key(), owner, action, c.source(), transfer ? c.target() : null, amount,
-            immediate ? "approved" : "pending", deposit, deposit ? 1 : 0, Interest.RATES.getOrDefault(action, BigDecimal.ZERO));
+            immediate ? "approved" : "pending", deposit, deposit ? 1 : 0,
+            Interest.RATES.getOrDefault(action, BigDecimal.ZERO), loan ? c.termNumber() : null);
         if (immediate) ledger.post(c.key(), action, c.source(), transfer ? c.target() : action, amount);
+        if (immediate && transfer) announceTransfer(owner, c.source(), c.target(), amount);
         raiseAlerts(owner, c, amount);
         return true;
     }
 
-    private static BigDecimal amount(String text) {
+    boolean codeAccepted(UUID owner, String code) throws Exception {
+        return !auth.limited() && !auth.blocked(owner) && auth.fresh(owner, code);
+    }
+
+    void announceTransfer(UUID owner, String source, String target, BigDecimal amount) {
+        if (!ledger.owns(owner, target))
+            notices.tellAccountOwner(target, "You received " + Ledger.money(amount) + " from account " + source + ".");
+    }
+
+    static BigDecimal amount(String text) {
         check(text.matches("[0-9]{1,7}([.][0-9]{1,2})?"), "Use a positive INR amount with up to two decimal places.");
         BigDecimal amount = new BigDecimal(text);
         check(amount.signum() > 0 && amount.compareTo(MAXIMUM) <= 0, "Enter ₹0.01 to ₹10,00,000.");
@@ -67,8 +88,11 @@ class Payments {
     }
 
     private void raiseAlerts(UUID owner, BankCommand c, BigDecimal amount) {
-        if (amount.compareTo(HIGH_VALUE) >= 0) auth.alert(owner, "High value " + c.action() + " · " + c.key());
-        int recent = db.queryForObject("select count(*) from instruction where owner=? and created>now()-interval '5 minutes'", Integer.class, owner);
+        if (amount.compareTo(Limits.APPROVAL_FROM) >= 0) auth.alert(owner, "High value " + c.action() + " · " + c.key());
+        int recent = db.queryForObject("""
+            select count(*) from instruction where owner=? and created>now()-interval '5 minutes'
+            and schedule is null and operation not in ('Interest','Reversal')
+            """, Integer.class, owner);
         if (recent == 3) auth.alert(owner, "Multiple requests in five minutes");
     }
 }

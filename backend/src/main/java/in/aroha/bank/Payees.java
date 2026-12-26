@@ -21,7 +21,7 @@ class Payees {
     }
 
     List<Map<String, Object>> of(UUID owner) {
-        return db.queryForList("select id,nickname,account_number from payee where owner=? order by lower(nickname),created", owner);
+        return db.queryForList("select id,nickname,account_number,added<bank_date() as trusted from payee where owner=? order by lower(nickname),created", owner);
     }
 
     void save(UUID owner, BankCommand c) {

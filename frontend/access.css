@@ -53,3 +53,8 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid 
 .kyc button[aria-label]{padding:9px}
 @media(max-width:750px){.kyc form{grid-template-columns:1fr}.kyc h2{font-size:15px}}
 .qr{display:block;width:190px;height:190px;margin:14px auto;border-radius:12px;border:1px solid #c4d3d7}
+.demobar{background:#7a2e0b;color:#fff;text-align:center;padding:10px 16px;font-size:13px;line-height:1.5}
+.try{display:block;width:100%;text-align:left;margin:12px 0;padding:16px 18px;background:#def2ed;color:#135c54}
+.try small{color:inherit;font-weight:500}
+.switchrole{display:flex;align-items:center;gap:8px;margin:0;white-space:nowrap}
+.switchrole select{width:auto;color:#123d43}

@@ -16,8 +16,6 @@ import org.springframework.context.annotation.Import;
 import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
-import org.springframework.test.util.AopTestUtils;
-import org.springframework.test.util.ReflectionTestUtils;
 
 /** Each test enrolls its own customer and staff member in the aroha_test schema. */
 @SpringBootTest
@@ -28,6 +26,7 @@ class BankRulesTests {
     @Autowired Ledger ledger;
     @Autowired Identity identity;
     @Autowired Kyc kyc;
+    @Autowired Limiter limiter;
     @Autowired EndOfDay endOfDay;
     @Autowired Factor factor;
     @Autowired JdbcTemplate db;
@@ -38,7 +37,7 @@ class BankRulesTests {
 
     @BeforeEach
     void setUp() throws Exception {
-        clearAttempts();
+        limiter.clear();
         secret = factor.random(20);
         customer = person("CUSTOMER", "verified");
         staff = person("STAFF", "pending");
@@ -46,15 +45,20 @@ class BankRulesTests {
         current = open(customer, "Current");
     }
 
-    /** The attempt limit is shared by the whole app, so tests that send many codes start it again. */
-    void clearAttempts() {
-        ((Deque<?>) ReflectionTestUtils.getField((Object) AopTestUtils.getTargetObject(identity), "attempts")).clear();
-    }
-
     @Test
     void attemptsAreLimitedPerMinute() {
         for (int i = 0; i < 15; i++) assertFalse(identity.limited());
         assertTrue(identity.limited());
+        assertTrue(limiter.allow("sign-in", 15, "203.0.113.7")); // Someone else is not affected
+        assertEquals(Limiter.network("2001:db8:1:2::5"), Limiter.network("2001:db8:1:2:9:9:9:9"));
+        assertNotEquals(Limiter.network("2001:db8:1:2::5"), Limiter.network("2001:db8:1:3::5"));
+    }
+
+    @Test
+    void hostDatabaseAddressesAreConverted() {
+        var settings = BankApplication.datasource("postgres://me:p%40ss+1@db.example.test/bank?sslmode=require");
+        assertEquals("jdbc:postgresql://db.example.test:5432/bank?sslmode=require&currentSchema=aroha_phase1", settings.get("spring.datasource.url"));
+        assertEquals("p@ss+1", settings.get("spring.datasource.password"));
     }
 
     static BankCommand command(UUID key, String action, String source, String target, String amount, UUID ref, String code, String name) {

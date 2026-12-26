@@ -12,11 +12,13 @@ class Security {
         return name -> { throw new UsernameNotFoundException("Disabled"); };
     }
 
-    @Bean SecurityFilterChain rules(HttpSecurity http,org.springframework.jdbc.core.JdbcTemplate db) throws Exception {
+    @Bean SecurityFilterChain rules(HttpSecurity http,org.springframework.jdbc.core.JdbcTemplate db,DemoMode demo) throws Exception {
         http.addFilterAfter(new Devices(db),org.springframework.security.web.servletapi.SecurityContextHolderAwareRequestFilter.class);
+        // The status address stays open to plain HTTP, because hosts use it to check that the app is running.
+        if(demo.online())http.redirectToHttps(r->r.requestMatchers(req->!"/api/status".equals(req.getServletPath())));
         return http.authorizeHttpRequests(a -> a
             .requestMatchers("/", "/index.html", "/assets/**", "/api/status", "/api/token",
-                "/api/register", "/api/login", "/api/verify", "/api/reset").permitAll()
+                "/api/register", "/api/login", "/api/verify", "/api/reset", "/api/demo").permitAll()
             .requestMatchers("/api/alerts","/api/review").hasAnyRole("ADMIN","SECURITY")
             .requestMatchers("/api/me","/api/exit","/api/revoke","/api/recovery","/api/contact","/api/confirm").authenticated()
             .requestMatchers("/api/kyc").hasRole("CUSTOMER")

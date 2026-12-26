@@ -104,7 +104,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File ./invite.ps1 -Role STAFF
 
 The backend tests cover approvals, holds, limits, reversals, simultaneous requests, EMIs, late fees, scheduled payments, end-of-day processing, interest, account status and sign-in lockout. GitHub runs them and builds the web pages on every push.
 
-With the app running and Edge installed, these check it end to end. Leave a minute between them because sign-in attempts are limited. They add made-up records to the database.
+With the app running and Edge installed, these check it end to end. Leave a minute between them because sign-in attempts are limited. They add made-up records to the database. verify-online.mjs checks the online version through its HTTPS address.
 
 ```powershell
 node smoke.mjs
@@ -120,9 +120,13 @@ Set-Location frontend; node verify.mjs --kyc; Set-Location ..
 
 Add --layout to capture only the public screens. Set AROHA_URL to test another local port. Screenshots are stored in .tools.
 
+## Put it online
+
+[DEPLOY.md](DEPLOY.md) explains how to publish the demo. Online, visitors pick customer, staff or admin with one click, every page says it is a demo, and the sample data resets each day.
+
 ## Limits
 
-This is a sandbox, not a bank. Do not put it online or enter real details. It has no HTTPS, and one limit of 15 sign-in or payment-code attempts a minute is shared by everyone. It would also need managed secrets, secure cookies, recovery for a lost authenticator and an independent security review.
+This is a sandbox, not a bank. Never enter real details. The local version has no HTTPS, so keep it on your own computer. The online version adds HTTPS and shared demo accounts, but it has not had an independent security review and must not hold real money or real customers.
 
 ## Technical notes
 
@@ -159,10 +163,18 @@ The bank keeps its own business date, shown at the top of each screen. Closing a
 
 If the business date is behind the calendar, the app closes the missing days when it starts and once an hour. Closing days by hand moves the date ahead, and it then stays there until the calendar catches up. Closed days cannot be undone.
 
+### The online version
+
+- It runs from the Dockerfile with the online profile. DemoMode, DemoSignIn, DemoData and DemoClock are only active there, so a local copy has no one-click sign-in and is never reset.
+- The reset creates five months of sample banking by running the real end-of-day engine. It refuses any database that already held other data.
+- Cookies are sent only over HTTPS. New accounts need the owner code. Visitors share three accounts, cannot change their security settings and pay without an authenticator code.
+- Visitors can see text that others type, such as payee names and reversal reasons, until the next reset.
+
 ### Sign-in and sessions
 
 - Login IDs have 4 to 40 characters and passwords 15 to 128. Codes use SHA1, six digits and 30 seconds. The previous code is also accepted, for slow typing or small clock drift.
 - A password reset needs the recovery key and a fresh code, and signs out every session. Keep .env, because existing logins need its AROHA_KEY.
+- Each visitor can make 15 sign-in or payment-code attempts a minute.
 - Sessions end after 10 minutes without activity or eight hours in total. Browser names come from the user agent and do not prove which device it is.
 - Contact checks accept only @example.test addresses and numbers starting 00000. Codes are written to .tools, and nothing is sent.
 

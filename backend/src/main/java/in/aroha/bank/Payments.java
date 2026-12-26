@@ -18,13 +18,15 @@ class Payments {
     private final Identity auth;
     private final Limits limits;
     private final Notices notices;
+    private final DemoMode demo;
 
-    Payments(JdbcTemplate db, Ledger ledger, Identity auth, Limits limits, Notices notices) {
+    Payments(JdbcTemplate db, Ledger ledger, Identity auth, Limits limits, Notices notices, DemoMode demo) {
         this.db = db;
         this.ledger = ledger;
         this.auth = auth;
         this.limits = limits;
         this.notices = notices;
+        this.demo = demo;
     }
 
     void open(UUID owner, String kind) {
@@ -72,6 +74,7 @@ class Payments {
     }
 
     boolean codeAccepted(UUID owner, String code) throws Exception {
+        if (demo.shared(owner)) return true; // Visitors to the public demo have no authenticator
         return !auth.limited() && !auth.blocked(owner) && auth.fresh(owner, code);
     }
 

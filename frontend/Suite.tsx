@@ -30,7 +30,7 @@ function emi(amount:number,rate:number,months:number){
  const r=rate/1200,growth=(1+r)**months
  return amount>=1000&&r>0?amount*r*growth/(growth-1):0
 }
-export default function Suite({name,role,children}:{name:string,role:string,children:ReactNode}){
+export default function Suite({name,role,demo,children}:{name:string,role:string,demo:boolean,children:ReactNode}){
  const staff=role==='STAFF',admin=role==='ADMIN',customer=!staff&&!admin
  const [loaded,set]=useState<Data>(),[message,tell]=useState(''),[busy,wait]=useState(false),[hidden,hide]=useState(false)
  const [pending,confirm]=useState<(Command&{key:string})>(),[query,search]=useState(''),[op,choose]=useState('Deposit'),[to,recipient]=useState('')
@@ -81,7 +81,7 @@ export default function Suite({name,role,children}:{name:string,role:string,chil
  {op==='Transfer'&&<label>Recipient account<input required name="target" pattern="[0-9]{12}" inputMode="numeric" list="payees" value={to} onChange={e=>recipient(e.target.value)}/><datalist id="payees">{data.payees.map(p=><option key={p.id} value={p.account_number}>{p.nickname}</option>)}</datalist></label>}
  <label>Amount in INR<input required name="amount" inputMode="decimal" placeholder="0.00"/></label>
  {op==='Loan'&&<label>Repay over<select name="term">{[3,6,12].map(n=><option key={n} value={n}>{n} months</option>)}</select></label>}
- <p>{tab==='Payments'?'Local simulation only':op==='Loan'?(data.rates.Loan??0)+'% a year'+(monthly?' · About '+cash(monthly)+' a month':''):'90 days · '+(data.rates[op]??0)+'% simple interest a year'}</p>
+ <p>{tab==='Payments'?'Simulation only':op==='Loan'?(data.rates.Loan??0)+'% a year'+(monthly?' · About '+cash(monthly)+' a month':''):'90 days · '+(data.rates[op]??0)+'% simple interest a year'}</p>
  <small>{HINTS[op]}</small>
  <button className="primary" disabled={!active.length}>{active.length?'Review request':'Active account required'}</button></form></section>
  return <main className="suite">
@@ -99,8 +99,9 @@ export default function Suite({name,role,children}:{name:string,role:string,chil
  {pending.action==='End of day'&&<div>Close {pending.term==='1'?'1 day':pending.term+' days'} for everyone in this bank.</div>}
  {pending.action==='Schedule payment'&&<div>{pending.every==='Once'?'One payment':pending.term+' payments, one every '+pending.every?.toLowerCase()} from {showDay(pending.start)}</div>}
  {pending.action==='Reverse'&&<label>Reason<input autoFocus name="name" required minLength={4} maxLength={200} placeholder="Why should this be reversed?"/></label>}
- {NEEDS_CODE.includes(pending.action)&&<label>Fresh authenticator code<input autoFocus name="code" required pattern="[0-9]{6}" inputMode="numeric"/></label>}
+ {!demo&&NEEDS_CODE.includes(pending.action)&&<label>Fresh authenticator code<input autoFocus name="code" required pattern="[0-9]{6}" inputMode="numeric"/></label>}
  <button disabled={busy} className="primary">Confirm request</button><button type="button" disabled={busy} onClick={()=>confirm(undefined)}>Cancel</button></form></dialog>}
+ {!loaded&&!message&&<p role="status">Loading…</p>}
  {loaded&&<>
  {tab==='Overview'&&<div className="grid"><div><article><h2><Wallet/>Active balance<button aria-label="Toggle balance" onClick={()=>hide(!hidden)}>{hidden?<EyeOff/>:<Eye/>}</button></h2><div className="total">{hidden?'••••':cash(balance)}</div>{!hidden&&available<balance&&'Available '+cash(available)+' · '}Bengaluru Central · {active.length} active</article>{accounts}
  {!hidden&&<Flow entries={data.entries} own={data.accounts.map(a=>a.account_number)} today={data.today}/>}</div><aside>{children}</aside></div>}
@@ -116,5 +117,5 @@ export default function Suite({name,role,children}:{name:string,role:string,chil
  {tab==='Reversals'&&<Reversals reversals={data.reversals} ask={ask}/>}
  {tab==='Activity'&&<Report title="Latest banking actions" rows={data.audit}/>}
  {tab==='Risk alerts'&&<Alerts name={name}/>}
- </>}<footer>Local sandbox · No real payments or credit</footer></main>
+ </>}<footer>Sandbox · No real payments or credit</footer></main>
 }

@@ -31,6 +31,12 @@ jobs:
           cache: maven
       - run: sh ./mvnw -B test
         working-directory: backend
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - run: docker build .
   frontend:
     runs-on: ubuntu-latest
     timeout-minutes: 10

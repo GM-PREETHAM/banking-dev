@@ -30,4 +30,4 @@ function Converter(){
  <p>{valid?'1 '+from+' = '+Number(rate.toPrecision(6))+' '+to:'Enter up to 12 digits and 4 decimal places.'}</p>
  <small>Indicative rates · {snapshot.date}<br/>Offline snapshot · No exchange or fees applied</small></section>
 }
-createRoot(document.getElementById('root')!).render(<Access>{(name,role)=><Suite name={name} role={role}><Converter/></Suite>}</Access>)
+createRoot(document.getElementById('root')!).render(<Access>{(name,role,demo)=><Suite name={name} role={role} demo={demo}><Converter/></Suite>}</Access>)

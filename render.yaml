@@ -1,0 +1,18 @@
+# Settings for hosting the demo on Render. The database is separate. See DEPLOY.md.
+services:
+  - type: web
+    name: aroha-demo
+    runtime: docker
+    plan: free
+    region: singapore
+    healthCheckPath: /api/status
+    autoDeployTrigger: checksPass
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: OWNER_CODE
+        sync: false
+      - key: AROHA_KEY
+        generateValue: true
+      - key: CLIENT_IP_HEADER
+        value: CF-Connecting-IP

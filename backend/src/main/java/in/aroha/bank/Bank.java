@@ -25,10 +25,12 @@ class Bank {
     private final Reversals reversals;
     private final EndOfDay endOfDay;
     private final Notices notices;
+    private final DemoMode demo;
+    private final Limiter limiter;
 
     Bank(JdbcTemplate db, Ledger ledger, Identity auth, BankView view, StaffDesk staffDesk,
             Payments payments, Products products, Payees payees, Schedules schedules,
-            Reversals reversals, EndOfDay endOfDay, Notices notices) {
+            Reversals reversals, EndOfDay endOfDay, Notices notices, DemoMode demo, Limiter limiter) {
         this.db = db;
         this.ledger = ledger;
         this.auth = auth;
@@ -41,6 +43,8 @@ class Bank {
         this.reversals = reversals;
         this.endOfDay = endOfDay;
         this.notices = notices;
+        this.demo = demo;
+        this.limiter = limiter;
     }
 
     @ExceptionHandler(Invalid.class)
@@ -64,6 +68,7 @@ class Bank {
     Map<String, String> command(Principal user, @RequestBody BankCommand c) throws Exception {
         UUID id = UUID.fromString(user.getName());
         check(c.key() != null, "Missing request ID.");
+        check(!demo.online() || limiter.allow("command", 40), "Too many requests. Wait a minute and try again.");
         ledger.lock();
         check(!ledger.exists("select 1 from bank_command where id=?", c.key()), "Already processed. Refresh to see the result.");
 

@@ -23,21 +23,20 @@ class Identity {
     private final Notices notices;
     private final Argon2PasswordEncoder passwords = new Argon2PasswordEncoder(16,32,1,65536,3);
     private final String dummy = passwords.encode(UUID.randomUUID().toString());
-    private final Deque<Long> attempts = new ArrayDeque<>();
-    Identity(JdbcTemplate db, Factor factor, Notices notices) { this.db=db; this.factor=factor; this.notices=notices; }
+    private final DemoMode demo;
+    private final Limiter limiter;
+    Identity(JdbcTemplate db, Factor factor, Notices notices, DemoMode demo, Limiter limiter) { this.db=db; this.factor=factor; this.notices=notices; this.demo=demo; this.limiter=limiter; }
 
     record Input(String login,String password,String invitation) {}
     record Check(String code) {}
     record Pending(UUID id,String login,String hash,byte[] secret,long expires) {}
     record Account(UUID id,String hash,byte[] encrypted) {}
     private long now(){return Instant.now().getEpochSecond();}
-    // Single local demo instance. Includes requests across new sessions.
-    synchronized boolean limited(){
-        while(!attempts.isEmpty() && attempts.peek()<=now()-60) attempts.remove();
-        if(attempts.size()>=15) return true;
-        attempts.add(now());
-        return false;
-    }
+    /** Counts sign-in and payment-code attempts for each visitor, across all their sessions. */
+    boolean limited(){return !limiter.allow("sign-in",15);}
+    // Each check needs 64 MB, so only one runs at a time.
+    private synchronized String hash(String password){return passwords.encode(password);}
+    private synchronized boolean matches(String password,String hash){return passwords.matches(password,hash);}
     void audit(UUID id,String event){
         db.update("insert into login_event(customer_id,action) values (?,?)",id,event);
         if(id==null)return;
@@ -67,7 +66,9 @@ class Identity {
         var failure=Map.of("error","Unable to continue. Check your details or try another ID.");
         request.changeSessionId();
         if(registering){
-            String hash=passwords.encode(password);
+            if(demo.online() && Objects.toString(input.invitation(),"").isBlank())
+                return Map.of("error","New accounts are closed in the online demo. Use the demo buttons instead.");
+            String hash=hash(password);
             if(account!=null) return failure;
             if(input.invitation()!=null && !input.invitation().isBlank()){
                 byte[] invite=digest(input.invitation().strip());
@@ -79,7 +80,7 @@ class Identity {
             return Map.of("setup",Base32.toBase32String(secret));
         }
         if(account!=null && blocked(account.id()))return failure;
-        if(!passwords.matches(password,account==null?dummy:account.hash()) || account==null){
+        if(!matches(password,account==null?dummy:account.hash()) || account==null){
             audit(account==null?null:account.id(),"Password rejected");
             return failure;
         }
@@ -129,21 +130,32 @@ class Identity {
             return failure;
         }
         String role=db.queryForObject("select role from identity_login where customer_id=?",String.class,p.id());
-        String agent=Objects.toString(req.getHeader("User-Agent"),"");
-        String label=(agent.contains("Edg/")?"Edge":agent.contains("Firefox")?"Firefox":agent.contains("Chrome")?"Chrome":agent.contains("Safari")?"Safari":"Browser")
-            +(agent.contains("Windows")?" on Windows":agent.contains("Android")?" on Android":agent.contains("iPhone")?" on iPhone":"");
+        String label=browser(req);
         if(p.hash()==null && !db.queryForObject("select exists(select 1 from device_session where owner_id=? and label=?)",Boolean.class,p.id(),label))alert(p.id(),"New browser type");
-        UUID device=UUID.randomUUID();
-        db.update("insert into device_session(id,owner_id,label) values(?,?,?)",device,p.id(),label);
-        audit(p.id(),"Signed in");
         if(p.hash()==null && role.equals("CUSTOMER"))notices.tell(p.id(),"New sign-in from "+label+".");
-        session.invalidate();
+        enter(p.id(),role,label,req,res);
+        return recovery==null?Map.of("ok","true"):Map.of("ok","true","recovery",recovery);
+    }
+    static String browser(HttpServletRequest req){
+        String agent=Objects.toString(req.getHeader("User-Agent"),"");
+        return (agent.contains("Edg/")?"Edge":agent.contains("Firefox")?"Firefox":agent.contains("Chrome")?"Chrome":agent.contains("Safari")?"Safari":"Browser")
+            +(agent.contains("Windows")?" on Windows":agent.contains("Android")?" on Android":agent.contains("iPhone")?" on iPhone":"");
+    }
+    /** Starts a new signed-in session. The caller has already checked who this is. */
+    void enter(UUID id,String role,String label,HttpServletRequest req,HttpServletResponse res){
+        var old=req.getSession(false);
+        if(old!=null){
+            db.update("update device_session set revoked=true where id=?",old.getAttribute("device"));
+            old.invalidate();
+        }
+        UUID device=UUID.randomUUID();
+        db.update("insert into device_session(id,owner_id,label) values(?,?,?)",device,id,label);
+        audit(id,"Signed in");
         req.getSession(true).setAttribute("device",device);
         var context=SecurityContextHolder.createEmptyContext();
-        context.setAuthentication(UsernamePasswordAuthenticationToken.authenticated(p.id().toString(),null,
+        context.setAuthentication(UsernamePasswordAuthenticationToken.authenticated(id.toString(),null,
             List.of(new SimpleGrantedAuthority("ROLE_"+role))));
         new HttpSessionSecurityContextRepository().saveContext(context,req,res);
-        return recovery==null?Map.of("ok","true"):Map.of("ok","true","recovery",recovery);
     }
     byte[] digest(String text) throws GeneralSecurityException {
         return MessageDigest.getInstance("SHA-256").digest(Objects.toString(text,"").getBytes(java.nio.charset.StandardCharsets.UTF_8));
@@ -169,7 +181,7 @@ class Identity {
         if(found.isEmpty())return failure;
         UUID id=found.getFirst();
         if(blocked(id)||!fresh(id,r.code()))return failure;
-        db.update("update identity_login set password_hash=? where customer_id=?",passwords.encode(r.password()),id);
+        db.update("update identity_login set password_hash=? where customer_id=?",hash(r.password()),id);
         db.update("update device_session set revoked=true where owner_id=?",id);
         alert(id,"Password recovered");
         audit(id,"Password recovered");
@@ -185,7 +197,7 @@ class Identity {
     @PostMapping("/recovery") @Transactional(rollbackFor=Exception.class)
     Map<String,String> replace(@RequestBody Check check,Principal user) throws Exception {
         UUID id=UUID.fromString(user.getName());
-        if(limited()||blocked(id)||!fresh(id,check.code()))return Map.of("error","Wait for a fresh authenticator code and try again.");
+        if(demo.shared(id)||limited()||blocked(id)||!fresh(id,check.code()))return Map.of("error","Wait for a fresh authenticator code and try again.");
         audit(id,"Recovery key replaced");
         return Map.of("recovery",rotate(id));
     }
@@ -193,6 +205,7 @@ class Identity {
     @PostMapping("/revoke")
     Map<String,Boolean> revoke(@RequestBody Device d,Principal user,HttpSession session){
         UUID id=UUID.fromString(user.getName());
+        if(demo.shared(id))return Map.of("ok",false);
         int changed=db.update("update device_session set revoked=true where owner_id=? and id=? and id<>? and not revoked",id,d.id(),session.getAttribute("device"));
         if(changed==1)audit(id,"Session revoked");
         return Map.of("ok",changed==1);
@@ -239,6 +252,9 @@ class Identity {
     @GetMapping("/me")
     Map<String,Object> profile(Principal user,HttpSession session){
         UUID id=UUID.fromString(user.getName());
+        // Visitors share these accounts, so they must not see each other's browsers or activity.
+        if(demo.shared(id))return Map.of("login",db.queryForObject("select login from identity_login where customer_id=?",String.class,id),"demo",true,
+            "details",db.queryForMap("select role,email_demo,mobile_demo from identity_login where customer_id=?",id),"devices",List.of(),"history",List.of());
         return Map.of("login",db.queryForObject("select login from identity_login where customer_id=?",String.class,id),
             "details",db.queryForMap("select role,email_demo,mobile_demo from identity_login where customer_id=?",id),
             "devices",db.queryForList("select id,label,seen,id=? as current_device from device_session where owner_id=? and not revoked and seen>now()-interval '10 minutes' and started>now()-interval '8 hours' order by started desc",session.getAttribute("device"),id),

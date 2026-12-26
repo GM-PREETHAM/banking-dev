@@ -36,6 +36,10 @@ class EndOfDay {
     @Transactional
     public void run(UUID admin, int days) {
         check(days == 1 || days == 30, "Close 1 or 30 days.");
+        closeDays(admin, days);
+    }
+
+    void closeDays(UUID admin, int days) {
         ledger.lock();
         for (int i = 0; i < days; i++) closeDay(admin);
     }

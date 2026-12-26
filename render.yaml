@@ -1,7 +1,7 @@
 # Settings for hosting the demo on Render. The database is separate. See DEPLOY.md.
 services:
   - type: web
-    name: aroha-demo
+    name: aroha-ledger
     runtime: docker
     plan: free
     region: singapore

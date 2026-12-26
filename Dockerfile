@@ -17,9 +17,9 @@ RUN mvn -B -q package -DskipTests
 FROM eclipse-temurin:21-jre-alpine
 WORKDIR /app
 RUN adduser -D -H aroha
-COPY --from=server /server/target/aroha-bank.jar ./
+COPY --from=server /server/target/aroha-ledger.jar ./
 COPY --from=web /web/dist ./frontend/dist
 USER aroha
 ENV SPRING_PROFILES_ACTIVE=online
 EXPOSE 8080
-ENTRYPOINT ["java","-XX:+UseSerialGC","-XX:MaxRAMPercentage=50","-XX:TieredStopAtLevel=1","-jar","aroha-bank.jar"]
+ENTRYPOINT ["java","-XX:+UseSerialGC","-XX:MaxRAMPercentage=50","-XX:TieredStopAtLevel=1","-jar","aroha-ledger.jar"]

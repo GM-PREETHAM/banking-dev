@@ -1,4 +1,4 @@
-# Aroha Bank
+# Aroha Ledger
 
 [![Tests](https://github.com/GM-PREETHAM/banking-dev/actions/workflows/tests.yml/badge.svg)](https://github.com/GM-PREETHAM/banking-dev/actions/workflows/tests.yml)
 
@@ -81,7 +81,7 @@ $env:TEMP = $env:TMP = (New-Item -ItemType Directory -Force .tools\tmp).FullName
 powershell -NoProfile -ExecutionPolicy Bypass -File ./start-api.ps1
 ```
 
-After that, double-click Start Aroha Bank.cmd to start everything. If Windows blocks scripts, use the command in step 5 instead.
+After that, double-click Start Aroha Ledger.cmd to start everything. If Windows blocks scripts, use the command in step 5 instead.
 
 ## Try it
 

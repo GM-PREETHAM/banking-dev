@@ -47,7 +47,7 @@ export function Access({children}:{children:(name:string,role:string,demo:boolea
  }
  const View=open?EyeOff:Eye
  return <div className={dark?'night':''}>{online&&<Banner/>}
- <header><nav><strong><Aperture size={33}/> Aroha Bank</strong><div className="actions">
+ <header><nav><strong><Aperture size={33}/> Aroha Ledger</strong><div className="actions">
  <button aria-label="Toggle theme" onClick={()=>theme(!dark)}>{dark?<Sun/>:<Moon/>}</button>
  {profile&&!recovery?<>{profile.demo?<SwitchRole role={profile.details.role}/>:<button onClick={()=>show(!history)} aria-expanded={history}><History size={18}/>{history?'Overview':'Security'}</button>}<button onClick={logout}><LogOut size={18}/>Sign out</button></>:<small>{online?'Banking demo':'Personal banking'}</small>}
  </div></nav></header>
@@ -61,7 +61,7 @@ export function Access({children}:{children:(name:string,role:string,demo:boolea
  </div><div className="panel">
  <div className="tag"><LockKeyhole size={16}/> {online?'ONLINE DEMO':'LOCAL DEMO'}</div>
  {!ready?null:online&&!owner?<><TryDemo/><button className="switch" onClick={()=>{reset();asOwner(true)}}>Owner sign-in</button></>:<><h1>{recover?'Reset password':otp?'Verify your sign-in':register?'Create your login':'Welcome back'}</h1>
- <p>{recover?'Use your saved recovery key and a fresh authenticator code.':otp?secret?'Scan this code with your authenticator app, or type in the key below as a time-based account.':'Enter the current code from your authenticator app.':register?'Use fictional details and a unique demo password.':'Sign in to your Aroha Bank demo account.'}</p>
+ <p>{recover?'Use your saved recovery key and a fresh authenticator code.':otp?secret?'Scan this code with your authenticator app, or type in the key below as a time-based account.':'Enter the current code from your authenticator app.':register?'Use fictional details and a unique demo password.':'Sign in to your Aroha Ledger demo account.'}</p>
  <form onSubmit={submit} key={String(otp)+register+recover}>
  {otp?<>{secret&&<><Qr login={login} secret={secret}/><code>{secret}</code></>}<label htmlFor="code">Authenticator code</label><input id="code" name="code" autoComplete="one-time-code" inputMode="numeric" required pattern="[0-9]{6}" maxLength={6} placeholder="6 digits" autoFocus/><small>{secret?'Finish within 5 minutes.':'Use a fresh code within 3 minutes.'}</small></>:<>
  <label htmlFor="login">Login ID</label><input id="login" autoComplete="username" name="login" pattern="[a-zA-Z0-9._\-]{4,40}" title="4–40 letters, numbers, periods, underscores or hyphens" required placeholder="Enter your login ID"/>

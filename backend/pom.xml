@@ -71,7 +71,7 @@
 		</dependency>
 	</dependencies>
 
-	<build><finalName>aroha-bank</finalName>
+	<build><finalName>aroha-ledger</finalName>
 		<plugins>
 			<plugin>
 				<groupId>org.springframework.boot</groupId>

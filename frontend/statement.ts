@@ -14,7 +14,7 @@ export async function downloadStatement(login:string,accounts:Account[],entries:
   pdf.setDrawColor(160);pdf.line(left,y+2,right,y+2)
   pdf.setFont('helvetica','normal');y+=7
  }
- pdf.setFont('helvetica','bold');pdf.setFontSize(18);text('Aroha Bank',left)
+ pdf.setFont('helvetica','bold');pdf.setFontSize(18);text('Aroha Ledger',left)
  pdf.setFont('helvetica','normal');pdf.setFontSize(10)
  y+=7;text('Account statement for '+login,left);text('Created '+new Date().toLocaleDateString('en-IN',{dateStyle:'medium'}),right,'right')
  if(from||to){y+=5;text((from?'From '+showDay(from):'Up to')+(to?(from?' to ':' ')+showDay(to):''),left)}
@@ -43,7 +43,7 @@ export async function downloadStatement(login:string,accounts:Account[],entries:
 export async function downloadReceipt(order:Order,lines:[string,string][]){
  const {jsPDF}=await import('jspdf')
  const pdf=new jsPDF({unit:'mm',format:'a5'})
- pdf.setFont('helvetica','bold');pdf.setFontSize(18);pdf.text('Aroha Bank',15,20)
+ pdf.setFont('helvetica','bold');pdf.setFontSize(18);pdf.text('Aroha Ledger',15,20)
  pdf.setFontSize(22);pdf.text('INR '+money(paise(order.amount)),15,36)
  pdf.setFontSize(10)
  let y=50

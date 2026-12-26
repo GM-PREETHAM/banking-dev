@@ -85,7 +85,7 @@ export default function Suite({name,role,demo,children}:{name:string,role:string
  <small>{HINTS[op]}</small>
  <button className="primary" disabled={!active.length}>{active.length?'Review request':'Active account required'}</button></form></section>
  return <main className="suite">
- <div className="intro"><div><small>AROHA · {role} / SIMULATED INR{data.today&&' · '+showDay(data.today)}</small><h1>{admin?'Administration':staff?'Branch overview':'Welcome back, '+name}</h1></div>
+ <div className="intro"><div><small>AROHA LEDGER · {role} / SIMULATED INR{data.today&&' · '+showDay(data.today)}</small><h1>{admin?'Administration':staff?'Branch overview':'Welcome back, '+name}</h1></div>
  <div className="actions">{customer&&<button type="button" aria-label="Notifications" aria-expanded={bell} onClick={()=>void toggleBell()}><Bell size={18}/>{!bell&&unseen>0&&<span className="count">{unseen}</span>}</button>}
  <button aria-label="Refresh banking" onClick={refresh}><RefreshCw size={18}/> Refresh</button></div></div>
  <div className="banktabs">{tabs.map(t=><button key={t} aria-pressed={tab===t} onClick={()=>{select(t);tell('');search('');estimate(0);choose(t==='Products'?'Loan':'Deposit');refresh()}}>{t}</button>)}</div>

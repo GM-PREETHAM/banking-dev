@@ -3,7 +3,7 @@ import qrcode from 'qrcode-generator'
 /** Draws the authenticator setup key as a QR code in the browser. The key is not sent anywhere. */
 export default function Qr({login,secret}:{login:string,secret:string}){
  const code=qrcode(0,'M')
- code.addData('otpauth://totp/'+encodeURIComponent('Aroha Bank:'+login)+'?secret='+secret+'&issuer='+encodeURIComponent('Aroha Bank')+'&algorithm=SHA1&digits=6&period=30')
+ code.addData('otpauth://totp/'+encodeURIComponent('Aroha Ledger:'+login)+'?secret='+secret+'&issuer='+encodeURIComponent('Aroha Ledger')+'&algorithm=SHA1&digits=6&period=30')
  code.make()
  const size=code.getModuleCount(),quiet=4
  let path=''

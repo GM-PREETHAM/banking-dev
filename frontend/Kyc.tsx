@@ -2,7 +2,7 @@ import {useEffect,useState,type FormEvent} from 'react'
 import {ContactRound,RefreshCw,ChevronDown} from 'lucide-react'
 import {post} from './Center'
 type Case={id:string,customer_id:string,full_name:string,birth_date:string,address:string,pin:string,evidence:string,submitted:string,state:string,note:string}
-const label:Record<string,string>={pending:'Awaiting review',verified:'Demo verified',rejected:'Changes requested'}
+const label:Record<string,string>={pending:'Awaiting review',verified:'Verified',rejected:'Changes requested'}
 export default function Kyc({staff}:{staff:boolean}){
  const [rows,set]=useState<Case[]>([]),[busy,wait]=useState(true),[error,warn]=useState(''),[query,search]=useState('')
  const route=staff?'cases':'kyc'
@@ -32,7 +32,7 @@ export default function Kyc({staff}:{staff:boolean}){
  return <section className="kyc">
  <div className="line"><h2><ContactRound/>{staff?'KYC review queue':'Identity verification'}</h2>
  <button aria-label="Refresh verification" disabled={busy} onClick={refresh}><RefreshCw size={17}/></button></div>
- <small>Simulation only · Never enter real personal details or document numbers.</small>
+ <small>Use made-up details. Aadhaar, PAN and document numbers are never asked for, so do not enter them.</small>
  {error&&<p role="alert">{error}</p>}
  {staff?<><label>Search customers<input type="search" value={query} placeholder="Name or customer ID" onChange={e=>search(e.target.value)}/></label>
  <p>{rows.length} pending</p>
@@ -42,7 +42,7 @@ export default function Kyc({staff}:{staff:boolean}){
  <p>{c.evidence} · Born {c.birth_date}</p><div>{c.address} · {c.pin}</div>
  <form onSubmit={send}><input type="hidden" name="id" value={c.id}/>
  <label>Feedback for customer<input name="note" maxLength={200} placeholder="Required for changes"/></label>
- <div className="line"><button disabled={busy} value="rejected">Request changes</button><button disabled={busy} className="primary" value="verified">Approve demo</button></div></form></details>)}</>:
+ <div className="line"><button disabled={busy} value="rejected">Request changes</button><button disabled={busy} className="primary" value="verified">Approve profile</button></div></form></details>)}</>:
  <details key={last?.id||'new'} open={last?.state==='rejected'}>
  <summary>{last?label[last.state]:'Complete your profile'} <ChevronDown size={16}/></summary>
  {last&&<><small>Customer ID · {last.customer_id}</small><p>{last.full_name} · {last.evidence}</p><div>{last.birth_date} · {last.address} · {last.pin}</div>{last.note&&<p>Staff feedback · {last.note}</p>}</>}
@@ -51,8 +51,8 @@ export default function Kyc({staff}:{staff:boolean}){
  <label>Date of birth<input name="dob" type="date" required min="1900-01-01" max={new Date().toISOString().slice(0,10)} defaultValue={last?.birth_date}/></label>
  <label>Residential address<input name="address" required minLength={6} maxLength={160} defaultValue={last?.address} placeholder="12 Sample Road, Bengaluru"/></label>
  <label>Postal PIN<input name="pin" required inputMode="numeric" pattern="[1-9][0-9]{5}" maxLength={6} defaultValue={last?.pin} placeholder="560001"/></label>
- <label>Sample document type<select name="evidence" defaultValue={last?.evidence}><option>Demo passport</option><option>Demo voter ID</option></select></label>
- <label><input type="checkbox" required name="consent"/> I confirm these details are fictional.</label>
+ <label>Document type<select name="evidence" defaultValue={last?.evidence}><option>Passport</option><option>Voter ID</option></select></label>
+ <label><input type="checkbox" required name="consent"/> I confirm I have not entered any real ID numbers.</label>
  <button className="primary" disabled={busy}>Submit for review</button></form>}
  {rows.map(c=><small key={c.id}>{new Date(c.submitted).toLocaleString('en-IN')} · {label[c.state]}</small>)}</details>}
  </section>

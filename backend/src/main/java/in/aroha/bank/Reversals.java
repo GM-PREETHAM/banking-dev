@@ -18,15 +18,19 @@ class Reversals {
     private final JdbcTemplate db;
     private final Ledger ledger;
     private final Notices notices;
+    private final Visitors visitors;
 
-    Reversals(JdbcTemplate db, Ledger ledger, Notices notices) {
+    Reversals(JdbcTemplate db, Ledger ledger, Notices notices, Visitors visitors) {
         this.db = db;
         this.ledger = ledger;
         this.notices = notices;
+        this.visitors = visitors;
     }
 
     void request(UUID staff, BankCommand c) {
         check(c.name().length() >= 4 && c.name().length() <= 200, "Give a reason of 4 to 200 characters.");
+        for (UUID receiver : db.queryForList("select a.customer_id from instruction i join account a on a.account_number=i.target where i.id=?", UUID.class, c.ref()))
+            check(visitors.sameTenant(staff, receiver), "This money went to someone outside your branch, so it cannot be taken back.");
         check(!ledger.exists("select 1 from instruction where reverses=? and state in ('pending','approved')", c.ref()),
             "A reversal is already in progress for this payment.");
         int added = db.update("""
@@ -37,13 +41,15 @@ class Reversals {
         check(added == 1, "Only completed deposits, withdrawals and transfers can be reversed.");
     }
 
-    List<Map<String, Object>> pending() {
+    List<Map<String, Object>> pending(UUID tenant) {
         return db.queryForList("select r.id,o.operation,r.amount,r.source,r.target,r.reason,l.login as requested_by,"
             + BankView.reference("o") + " as reference from instruction r join instruction o on o.id=r.reverses"
-            + " join identity_login l on l.customer_id=r.maker where r.state='pending' order by r.created");
+            + " join identity_login l on l.customer_id=r.maker join customer c on c.id=r.owner"
+            + " where r.state='pending' and c.tenant is not distinct from ?::uuid order by r.created", tenant);
     }
 
     void decide(UUID admin, UUID ref, boolean approve) {
+        visitors.checkReach(admin, "", ref);
         var rows = db.queryForList("""
             select r.id,r.owner,r.amount,r.reverses,o.operation,o.state as original from instruction r join instruction o on o.id=r.reverses
             where r.id=? and r.state='pending' and r.maker<>? and r.owner<>?

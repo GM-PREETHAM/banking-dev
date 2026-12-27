@@ -39,7 +39,7 @@ class Ledger {
     BigDecimal available(String account) {
         return balance(account).subtract(db.queryForObject("""
             select coalesce(sum(amount),0) from instruction
-            where source=? and state='pending' and operation in ('Withdrawal','Transfer')
+            where source=? and state='pending' and operation in ('Withdrawal','Transfer','Bank transfer')
             """, BigDecimal.class, account));
     }
 
@@ -71,7 +71,9 @@ class Ledger {
     }
 
     static String money(BigDecimal amount) {
-        return NumberFormat.getCurrencyInstance(Locale.of("en", "IN")).format(amount);
+        String[] parts = amount.setScale(2, java.math.RoundingMode.HALF_UP).toPlainString().split("[.]");
+        // Indian grouping: the last three digits, then pairs, such as 3,00,000.
+        return "₹" + parts[0].replaceAll("(?<=[0-9])(?=([0-9]{2})*[0-9]{3}$)", ",") + "." + parts[1];
     }
 
     /** Compares the ledger with the product and loan records. Every row should agree. */
@@ -87,6 +89,8 @@ class Ledger {
              union all select 'Loans outstanding',-coalesce((select total from l where ledger='Loans'),0),
               (select coalesce(sum(amount),0) from instruction where operation='Loan' and state='approved' and term is null)
               +(select coalesce(sum(principal),0) from loan_installment where paid is null and loan in (select id from instruction where state='approved'))
+             union all select 'NEFT waiting to settle',coalesce((select total from l where ledger='NEFT clearing'),0),
+              (select coalesce(sum(amount),0) from instruction where operation='Bank transfer' and channel='NEFT' and state='approved' and paid=0)
              union all select 'Overdrawn customer accounts',(select count(*) from l where ledger ~ '^[0-9]+$' and total<0),0
             ) select name as check,ledger,records,ledger=records as ok from c
             """);

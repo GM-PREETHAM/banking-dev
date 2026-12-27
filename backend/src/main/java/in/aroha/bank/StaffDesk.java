@@ -16,24 +16,30 @@ class StaffDesk {
     private final Payments payments;
     private final Reversals reversals;
     private final Notices notices;
+    private final Visitors visitors;
+    private final BankTransfers bankTransfers;
 
-    StaffDesk(JdbcTemplate db, Ledger ledger, Loans loans, Payments payments, Reversals reversals, Notices notices) {
+    StaffDesk(JdbcTemplate db, Ledger ledger, Loans loans, Payments payments, Reversals reversals, Notices notices,
+            Visitors visitors, BankTransfers bankTransfers) {
         this.db = db;
         this.ledger = ledger;
         this.loans = loans;
         this.payments = payments;
         this.reversals = reversals;
         this.notices = notices;
+        this.visitors = visitors;
+        this.bankTransfers = bankTransfers;
     }
 
     void handle(UUID staff, BankCommand c) {
+        visitors.checkReach(staff, c.source(), c.ref());
         switch (c.action()) {
             case "Activate" -> changeStatus(c.source(), "pending", "active");
             case "Freeze" -> changeStatus(c.source(), "active", "frozen");
             case "Unfreeze" -> changeStatus(c.source(), "frozen", "active");
             case "Close" -> {
                 boolean busy = ledger.exists("""
-                    select 1 from instruction where source=? and (state='pending' or (state='approved' and due is not null))
+                    select 1 from instruction where source=? and (state='pending' or (state='approved' and (due is not null or operation='Bank transfer' and paid=0)))
                     union all select 1 from schedule where source=? and state='active'
                     """, c.source(), c.source());
                 check(ledger.balance(c.source()).signum() == 0 && !busy, "Clear balances, requests, schedules and products before closing.");
@@ -71,8 +77,9 @@ class StaffDesk {
             case "Transfer" -> {
                 check(ledger.isActive(target), "The recipient account is not active.");
                 ledger.post(ref, operation, account, target, amount);
-                payments.announceTransfer(owner, account, target, amount);
+                payments.announceTransfer(owner, target, amount);
             }
+            case "Bank transfer" -> bankTransfers.release(ref);
             case "Loan" -> {
                 ledger.post(ref, operation, "Loans", account, amount);
                 loans.start(request);

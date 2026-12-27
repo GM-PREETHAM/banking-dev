@@ -1,7 +1,7 @@
 @echo off
 setlocal
 cd /d "%~dp0"
-title Aroha Ledger - local demo
+title Aroha Ledger
 docker info >nul 2>&1
 if errorlevel 1 (
   echo Starting Docker Desktop...

@@ -24,7 +24,7 @@ class Limits {
     String problem(UUID owner, String operation, String target, BigDecimal amount) {
         boolean transfer = operation.equals("Transfer");
         if (transfer && ledger.owns(owner, target)) return null;
-        BigDecimal limit = transfer ? DAILY_TRANSFERS : DAILY_WITHDRAWALS;
+        BigDecimal limit = transfer ? DAILY_TRANSFERS : DAILY_WITHDRAWALS; // Bills use the withdrawal limit
         if (usedToday(owner, operation, null).add(amount).compareTo(limit) > 0)
             return "This is over your daily " + operation.toLowerCase() + " limit of " + Ledger.money(limit) + ".";
         if (transfer && !isTrustedPayee(owner, target) && usedToday(owner, operation, target).add(amount).compareTo(NEW_PAYEE) > 0)

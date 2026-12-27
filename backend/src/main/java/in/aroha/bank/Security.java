@@ -17,13 +17,15 @@ class Security {
         // The status address stays open to plain HTTP, because hosts use it to check that the app is running.
         if(demo.online())http.redirectToHttps(r->r.requestMatchers(req->!"/api/status".equals(req.getServletPath())));
         return http.authorizeHttpRequests(a -> a
+            // The end of a live connection. The request that opened it was already checked.
+            .dispatcherTypeMatchers(jakarta.servlet.DispatcherType.ASYNC).permitAll()
             .requestMatchers("/", "/index.html", "/assets/**", "/api/status", "/api/token",
                 "/api/register", "/api/login", "/api/verify", "/api/reset", "/api/demo").permitAll()
             .requestMatchers("/api/alerts","/api/review").hasAnyRole("ADMIN","SECURITY")
             .requestMatchers("/api/me","/api/exit","/api/revoke","/api/recovery","/api/contact","/api/confirm").authenticated()
             .requestMatchers("/api/kyc").hasRole("CUSTOMER")
             .requestMatchers("/api/cases").hasRole("STAFF")
-            .requestMatchers("/api/bank/seen").hasRole("CUSTOMER")
+            .requestMatchers("/api/bank/seen","/api/bank/events","/api/bank/who").hasRole("CUSTOMER")
             .requestMatchers("/api/bank").hasAnyRole("CUSTOMER","STAFF","ADMIN")
             .anyRequest().denyAll())
             .logout(l -> l.disable())

@@ -62,7 +62,8 @@ class BankRulesTests {
     }
 
     static BankCommand command(UUID key, String action, String source, String target, String amount, UUID ref, String code, String name) {
-        return new BankCommand(key, action, source, target, amount, ref, code, name, action.equals("Loan") ? "3" : null, null, null);
+        return new BankCommand(key, action, source, target, amount, ref, code, name, action.equals("Loan") ? "3" : null, null, null, null, null, null, null,
+            action.equals("Loan") ? new LoanDesk.Form("Personal", "Home repairs", "Salaried", "10000000", "0") : null);
     }
 
     UUID person(String role, String kycStatus) throws Exception {
@@ -309,7 +310,7 @@ class BankRulesTests {
         UUID applicant = person("CUSTOMER", "pending");
         for (int i = 0; i < 5; i++) {
             assertEquals("true", kyc.submit(applicant::toString,
-                new Kyc.Form("Ananya Rao", "1998-10-20", "12 Sample Road", "560001", "Demo passport", true)).get("ok"));
+                new Kyc.Form("Ananya Rao", "1998-10-20", "12 Sample Road", "560001", "Passport", true)).get("ok"));
             UUID id = db.queryForObject("select id from kyc_case where customer_id=? and state='pending'", UUID.class, applicant);
             assertEquals("true", kyc.decide(staff::toString, new Kyc.Decision(id, "rejected", "Check the address")).get("ok"));
         }
@@ -350,8 +351,9 @@ class BankRulesTests {
         assertEquals(3, plan.size());
         assertEquals(new BigDecimal("83.33"), plan.getFirst().get("interest"));
         assertEquals(0, new BigDecimal("10000").compareTo(db.queryForObject("select sum(principal) from loan_installment where loan=?", BigDecimal.class, loan)));
-        for (String term : List.of("0", "5", "", "x"))
-            refused(() -> bank.command(customer::toString, new BankCommand(UUID.randomUUID(), "Loan", savings, null, "5000", null, null, null, term, null, null)));
+        for (String term : List.of("0", "2", "", "x"))
+            refused(() -> bank.command(customer::toString, new BankCommand(UUID.randomUUID(), "Loan", savings, null, "5000", null, null, null, term, null, null, null, null, null, null,
+                new LoanDesk.Form("Personal", "Home repairs", "Salaried", "10000000", "0"))));
         refused(() -> request("Loan", "999"));
     }
 
@@ -492,7 +494,7 @@ class BankRulesTests {
 
     void schedule(String target, String amount, LocalDate start, String every, int times) throws Exception {
         var result = bank.command(customer::toString, new BankCommand(UUID.randomUUID(), "Schedule payment", savings, target, amount, null,
-            freshCode(), null, String.valueOf(times), start.toString(), every));
+            freshCode(), null, String.valueOf(times), start.toString(), every, null, null, null, null, null));
         assertNull(result.get("error"));
     }
 
@@ -519,11 +521,180 @@ class BankRulesTests {
     void onlyAdministratorsCloseTheDay() throws Exception {
         LocalDate before = today();
         for (UUID person : List.of(customer, staff))
-            refused(() -> bank.command(person::toString, new BankCommand(UUID.randomUUID(), "End of day", null, null, null, null, null, null, "1", null, null)));
+            refused(() -> bank.command(person::toString, new BankCommand(UUID.randomUUID(), "End of day", null, null, null, null, null, null, "1", null, null, null, null, null, null, null)));
         assertEquals(before, today());
         UUID admin = person("ADMIN", "pending");
-        bank.command(admin::toString, new BankCommand(UUID.randomUUID(), "End of day", null, null, null, null, null, null, "30", null, null));
+        bank.command(admin::toString, new BankCommand(UUID.randomUUID(), "End of day", null, null, null, null, null, null, "30", null, null, null, null, null, null, null));
         assertEquals(before.plusDays(30), today());
         assertEquals(30, db.queryForObject("select count(*) from day_close where closed_by=? and balanced", Integer.class, admin));
+    }
+
+    // Pay IDs, PINs, money requests, other banks, bills and loan applications
+
+    static final String PIN = "482915";
+    UUID other;
+    String theirs, handle;
+
+    void people() throws Exception {
+        other = person("CUSTOMER", "verified");
+        theirs = open(other, "Savings");
+        handle = "p" + other.toString().substring(0, 8);
+        db.update("update customer set display_name='Ravi' where id=?", other);
+        db.update("update customer set pay_id=? where id=?", handle, other);
+        setUpPin("c" + customer.toString().substring(0, 8), PIN);
+        fund("500000");
+    }
+
+    void setUpPin(String payId, String pin) throws Exception {
+        assertNull(go("Set up payments", null, payId, null, null, freshCode(), pin, null, null, null).get("error"));
+    }
+
+    java.util.Map<String, String> go(String action, String source, String target, String amount, UUID ref, String code, String pin, String mode, String name, String ifsc) throws Exception {
+        limiter.clear();
+        last = UUID.randomUUID();
+        return bank.command(customer::toString, new BankCommand(last, action, source, target, amount, ref, code, name, null, null, null, pin, "Lunch", mode, ifsc, null));
+    }
+    UUID last;
+
+    String state(UUID id) { return db.queryForObject("select state from instruction where id=?", String.class, id); }
+    void sound() { for (var row : ledger.reconcile()) assertEquals(true, row.get("ok"), row::toString); }
+
+    @Test
+    void payingByPayIdNeedsThePin() throws Exception {
+        people();
+        assertNotNull(go("Pay", savings, handle, "250", null, null, "999111", null, null, null).get("error"));
+        balance("0", theirs);
+        assertNull(go("Pay", savings, handle + "@aroha", "250", null, null, PIN, null, null, null).get("error"));
+        balance("250", theirs);
+        refused(() -> go("Pay", savings, handle, "100000.01", null, null, PIN, null, null, null));
+        refused(() -> go("Pay", savings, handle, "9750.01", null, null, PIN, null, null, null)); // New recipient limit
+        refused(() -> go("Pay", savings, "nobody.here", "1", null, null, PIN, null, null, null));
+        refused(() -> go("Pay", savings, "c" + customer.toString().substring(0, 8), "1", null, null, PIN, null, null, null));
+        // A PIN never replaces the authenticator for transfers and withdrawals.
+        assertNotNull(go("Transfer", savings, theirs, "10", null, null, PIN, null, null, null).get("error"));
+    }
+
+    @Test
+    void fiveWrongPinsPausePayments() throws Exception {
+        people();
+        for (int i = 0; i < 5; i++) assertNotNull(go("Pay", savings, handle, "1", null, null, "999111", null, null, null).get("error"));
+        assertNotNull(go("Pay", savings, handle, "1", null, null, PIN, null, null, null).get("error"));
+        db.update("update customer set pin_retry=now() where id=?", customer);
+        assertNull(go("Pay", savings, handle, "1", null, null, PIN, null, null, null).get("error"));
+        balance("1", theirs);
+    }
+
+    @Test
+    void pinsAreCheckedAndNeverStoredReadably() throws Exception {
+        people();
+        for (String weak : new String[] {"123456", "987654", "111111", "121212", "12345", "abcdef"})
+            refused(() -> setUpPin("another.id", weak));
+        refused(() -> setUpPin(handle, PIN));
+        byte[] stored = db.queryForObject("select pin_hash from customer where id=?", byte[].class, customer);
+        String text = new String(stored, java.nio.charset.StandardCharsets.ISO_8859_1);
+        assertFalse(text.contains(PIN) || text.contains("argon2"));
+    }
+
+    @Test
+    void moneyRequestsArePaidOnce() throws Exception {
+        people();
+        UUID ask = UUID.randomUUID();
+        String mine = db.queryForObject("select pay_id from customer where id=?", String.class, customer);
+        bank.command(other::toString, new BankCommand(ask, "Request money", theirs, mine, "300", null, null, null, null, null, null, null, "Tickets", null, null, null));
+        assertNotNull(go("Pay request", savings, null, null, ask, null, "999111", null, null, null).get("error"));
+        assertNull(go("Pay request", savings, null, null, ask, null, PIN, null, null, null).get("error"));
+        refused(() -> go("Pay request", savings, null, null, ask, null, PIN, null, null, null));
+        refused(() -> go("Decline request", null, null, null, ask, null, null, null, null, null));
+        balance("300", theirs);
+    }
+
+    UUID beneficiary(String number) throws Exception {
+        assertNull(go("Save beneficiary", null, number, null, null, null, null, null, "Asha", "abcd0123456").get("error"));
+        return last;
+    }
+
+    @Test
+    void impsSettlesAtOnceAndUnknownAccountsAreRefunded() throws Exception {
+        people();
+        UUID good = beneficiary("501000123456"), bad = beneficiary("501000120000");
+        assertNull(go("Bank transfer", savings, null, "5000", good, freshCode(), null, "IMPS", null, null).get("error"));
+        balance("495000", savings);
+        assertNull(go("Bank transfer", savings, null, "700", bad, freshCode(), null, "IMPS", null, null).get("error"));
+        assertEquals("returned", state(last));
+        balance("495000", savings);
+        assertNotNull(go("Bank transfer", savings, null, "10", good, null, PIN, "IMPS", null, null).get("error"));
+        refused(() -> beneficiary("12"));
+        sound();
+    }
+
+    @Test
+    void neftWaitsForEndOfDay() throws Exception {
+        people();
+        UUID good = beneficiary("601000123456"), bad = beneficiary("601000120000");
+        go("Bank transfer", savings, null, "4000", good, freshCode(), null, "NEFT", null, null);
+        UUID sent = last;
+        go("Bank transfer", savings, null, "900", bad, freshCode(), null, "NEFT", null, null);
+        UUID lost = last;
+        balance("495100", savings);
+        sound();
+        closeDays(1);
+        assertEquals("approved", state(sent));
+        assertEquals("returned", state(lost));
+        assertEquals(0, ledger.balance("NEFT clearing").signum());
+        balance("496000", savings);
+        sound();
+    }
+
+    @Test
+    void rtgsHasAMinimumAndNeedsStaff() throws Exception {
+        people();
+        UUID to = beneficiary("701000123456");
+        refused(() -> go("Bank transfer", savings, null, "199999", to, freshCode(), null, "RTGS", null, null));
+        go("Bank transfer", savings, null, "250000", to, freshCode(), null, "RTGS", null, null);
+        UUID ref = last;
+        assertEquals("pending", state(ref));
+        assertEquals(0, ledger.available(savings).compareTo(new BigDecimal("250000")));
+        balance("500000", savings);
+        staffDecision("Approve", ref);
+        balance("250000", savings);
+        sound();
+    }
+
+    @Test
+    void billsArePaidToKnownBillers() throws Exception {
+        people();
+        refused(() -> go("Bill", savings, "9000000001", "299", null, null, PIN, "Mobile recharge", "Someone Else", null));
+        assertNull(go("Bill", savings, "9000000001", "299", null, null, PIN, "Mobile recharge", "BlueTel", null).get("error"));
+        balance("499701", savings);
+        sound();
+    }
+
+    void apply(String kind, String amount, int months, String income, String existing) throws Exception {
+        last = UUID.randomUUID();
+        bank.command(customer::toString, new BankCommand(last, "Loan", savings, null, amount, null, null, null, "" + months, null, null, null, null, null, null,
+            new LoanDesk.Form(kind, "Buying a flat", "Salaried", income, existing)));
+    }
+
+    @Test
+    void loansMustFitTheCustomersIncome() throws Exception {
+        people();
+        apply("Home", "5000000", 240, "100000", "5000");
+        UUID loan = last;
+        assertEquals("pending", state(loan));
+        staffDecision("Approve", loan);
+        balance("5500000", savings);
+        assertEquals(240, db.queryForObject("select count(*) from loan_installment where loan=?", Integer.class, loan));
+        // The first loan's EMI now counts against a second one.
+        refused(() -> apply("Personal", "300000", 60, "100000", "5000"));
+        refused(() -> apply("Personal", "1000001", 60, "9000000", ""));
+        refused(() -> apply("Personal", "50000", 61, "9000000", ""));
+        refused(() -> request("Loan", ""));
+        sound();
+    }
+
+    @Test
+    void amountsUseIndianGrouping() {
+        for (var pair : java.util.Map.of("0.5", "₹0.50", "999", "₹999.00", "60000", "₹60,000.00", "300000", "₹3,00,000.00", "12345678.9", "₹1,23,45,678.90").entrySet())
+            assertEquals(pair.getValue(), Ledger.money(new BigDecimal(pair.getKey())));
     }
 }

@@ -44,9 +44,9 @@ class Schedules {
         check(times >= 1 && times <= 24, "Choose 1 to 24 payments.");
         LocalDate start = date(c.start()), today = ledger.today();
         check(start.isAfter(today) && !start.isAfter(today.plusYears(1)), "Choose a first date after " + today + " and within a year.");
-        if (!payments.codeAccepted(owner, c.code())) return false;
+        if (!payments.authorised(owner, c, false)) return false;
 
-        check(!c.source().equals(c.target()) && ledger.isActive(c.target()), "Enter another active demo account.");
+        check(!c.source().equals(c.target()) && ledger.isActive(c.target()), "Enter another active account.");
         check(ledger.owns(owner, c.target()) || limits.isTrustedPayee(owner, c.target()),
             "Save this payee first. You can schedule payments from the next business day.");
         check(ledger.owns(owner, c.target()) || amount.compareTo(Limits.APPROVAL_FROM) < 0,
@@ -75,7 +75,7 @@ class Schedules {
                     insert into instruction(id,owner,operation,source,target,amount,state,schedule) values(?,?,'Transfer',?,?,?,'approved',?)
                     """, ref, owner, source, target, amount, id);
                 ledger.post(ref, "Transfer", source, target, amount);
-                payments.announceTransfer(owner, source, target, amount);
+                payments.announceTransfer(owner, target, amount);
                 notices.tell(owner, "Scheduled payment of " + Ledger.money(amount) + " was sent to account " + target + ".");
                 sent++;
             } else notices.tell(owner, "Scheduled payment of " + Ledger.money(amount) + " to account " + target + " was not sent. " + problem);

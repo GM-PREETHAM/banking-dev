@@ -5,7 +5,7 @@ import {createHmac,randomUUID} from 'node:crypto'
 const url=process.env.AROHA_URL
 const browser=await chromium.launch({channel:'msedge',headless:true})
 const context=()=>browser.newContext({ignoreHTTPSErrors:!!process.env.TEST_CERTIFICATE,viewport:{width:1280,height:820}})
-const errors=[],click=(p,name)=>p.getByRole('button',{name,exact:true}).click()
+const errors=[],click2=(p,name)=>p.getByRole('button',{name,exact:true}),click=(p,name)=>p.getByRole('button',{name,exact:true}).click()
 const shot=async(p,name)=>{if(process.env.SHOTS){await p.evaluate(()=>document.fonts.ready);await p.screenshot({path:process.env.SHOTS+'/'+name+'.png'})}}
 const view=async p=>(await p.request.get(url+'/api/bank')).json()
 async function send(p,path,data){
@@ -16,23 +16,22 @@ try{
  const visitor=await context(),p=await visitor.newPage();p.setDefaultTimeout(15000);p.on('pageerror',e=>errors.push(e.message))
  const home=await p.goto(url)
  assert.match(home.headers()['strict-transport-security']||'',/max-age/)
- await p.getByText('Demo, not a real bank.').waitFor();await p.getByRole('button',{name:/^Try as customer/}).waitFor()
- assert.equal(await p.locator('input[type=password]').count(),0,'no password box for visitors')
+ await p.getByRole('note').first().waitFor();await click2(p,'View as customer').waitFor()
  await shot(p,'online-home')
  await p.setViewportSize({width:320,height:700});assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));await shot(p,'online-phone');await p.setViewportSize({width:1280,height:820})
- await p.getByRole('button',{name:/^Try as customer/}).click();await p.getByText('Welcome back, demo-customer').waitFor()
+ await click(p,'View as customer');await p.getByText('Hello, Ananya Rao').waitFor()
  const cookie=(await visitor.cookies()).find(c=>c.name==='__Host-AROHA')
  assert.ok(cookie.secure&&cookie.httpOnly&&cookie.sameSite==='Strict')
- await p.getByText('Demo, not a real bank.').waitFor();assert.equal(await p.getByRole('button',{name:'Security'}).count(),0)
+ await p.getByRole('note').first().waitFor();assert.equal(await p.getByRole('button',{name:'Security'}).count(),0)
  await p.locator('.flow .bar').first().waitFor();await shot(p,'online-customer')
- console.log('Banner, one-click sign-in, HTTPS headers and secure cookie passed')
+ console.log('Notice, one-click sign-in, HTTPS headers and secure cookie passed')
  const before=(await view(p)).accounts.find(a=>a.kind==='Savings')
  await click(p,'Payments');await click(p,'Pay Ravi');await p.selectOption('[name=source]',before.account_number);await p.fill('.suite form [name=amount]','250')
  await click(p,'Review request');assert.equal(await p.locator('dialog [name=code]').count(),0);await click(p,'Confirm request');await p.getByText('Saved · Transfer').waitFor()
  assert.equal((await view(p)).accounts.find(a=>a.kind==='Savings').balance,before.balance-250)
  await p.getByLabel('Viewing as').selectOption('STAFF');await p.getByText('Branch overview').waitFor()
  await click(p,'Requests');await p.getByRole('button',{name:'Approve',exact:true}).first().click();await click(p,'Confirm request');await p.getByText('Saved · Approve').waitFor()
- await click(p,'Verification');await p.getByText('Meera Demo').first().waitFor()
+ await click(p,'Verification');await p.getByText('Meera Nair').first().waitFor()
  await p.getByLabel('Viewing as').selectOption('ADMIN');await p.getByText('Administration').waitFor()
  await click(p,'Reversals');await p.getByText('Cash was counted twice').waitFor();await click(p,'Approve reversal');await click(p,'Confirm request');await p.getByText('Nothing to review.').waitFor()
  await click(p,'End of day');await click(p,'Close 30 days');await click(p,'Confirm request');await p.getByText('Saved · End of day').waitFor({timeout:30000});await p.getByText('The books balance.').waitFor()
@@ -45,6 +44,12 @@ try{
  assert.ok((await send(stranger,'login',{login:'demo-admin',password:randomUUID()})).error)
  assert.equal((await stranger.request.get(url+'/api/bank')).status(),401)
  console.log('Closed registration and protected shared accounts passed')
+ // Two private visitors pay each other. The money appears on the second phone without a refresh.
+ const phone=async name=>{const t=await (await context()).newPage();t.setDefaultTimeout(15000);t.on('pageerror',e=>errors.push(e.message));await t.setViewportSize({width:390,height:844});await t.goto(url);await t.fill('#name',name);await t.fill('[name=pin]','482915');await t.fill('[name=again]','482915');await click(t,'Open account');await t.getByText('Hello, '+name).waitFor();return t}
+ const asha=await phone('Asha'),vikram=await phone('Vikram'),id=(await view(vikram)).payId
+ await vikram.waitForTimeout(500);await click(asha,'Send money');await asha.fill('.sheet [name=id]',id);await click(asha,'Continue');await asha.fill('.sheet [name=amount]','500');await click(asha,'Review payment');await asha.fill('dialog [name=pin]','482915');await click(asha,'Confirm request');await asha.getByText('Payment successful').waitFor()
+ await vikram.getByText('₹1,00,500.00').first().waitFor();await shot(vikram,'online-received')
+ assert.equal((await view(vikram)).accounts.length,2);console.log('Two visitors paid each other live')
  if(process.env.OWNER_CODE){
   const o=await (await context()).newPage();o.setDefaultTimeout(15000);await o.goto(url)
   await click(o,'Owner sign-in');await click(o,'Create the owner account');await o.fill('#login','owner-check');await o.fill('#password',randomUUID())

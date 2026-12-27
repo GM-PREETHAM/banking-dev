@@ -13,9 +13,11 @@ function Item({order:o,staff,plan,ask,onReceipt}:{order:Order,staff:boolean,plan
  const next=plan.find(i=>!i.paid),emi=next&&next.principal+next.interest+next.fee
  const act=(action:string,amount:number)=><button type="button" key={action} onClick={()=>ask({action,ref:o.id,source:o.source,amount:amount.toFixed(2)})}>{action}</button>
  const active=o.state==='approved'&&!!o.maturity
- return <div className="row order"><div><b>{o.operation} · {cash(o.amount)}</b>
- <small>{o.source} {o.target&&'→ '+o.target}</small>
+ return <div className="row order"><div><b>{o.channel&&o.operation!=='Transfer'?o.channel:o.operation} · {cash(o.amount)}</b>
+ {staff&&<small>{o.customer}</small>}
+ <small>{o.source} {o.target&&'→ '+(o.person?o.person+' · ':'')+o.target}{o.note&&' · '+o.note}</small>
  <small><span className={'state '+status(o).toLowerCase()}>{status(o)}</span> {o.reference} · {showDay(o.day)}</small>
+ {staff&&o.loan_kind&&<small className="application">{o.purpose} · {o.employment} · Income {cash(o.income!)} a month · Other EMIs {cash(o.obligations!)} · New EMI {cash(o.planned_emi!)} · Uses {o.share}% of income</small>}
  {o.reason&&<small>Reverses {o.original} · {o.reason}</small>}
  {active&&!o.term&&<small>Due {showDay(o.maturity)}{o.operation==='RD'&&' · '+o.paid+'/3 paid'}</small>}
  {o.rate>0&&['pending','approved'].includes(o.state)&&<small>{o.rate}% a year{o.term?' · '+o.term+' months':active&&' · Interest '+cash(o.interest)+(o.operation==='Loan'?' so far':' at maturity')}</small>}

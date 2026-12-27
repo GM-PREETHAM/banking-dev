@@ -8,9 +8,9 @@ export default function Statement({login,accounts,entries,orders}:{login:string,
  const reference=(e:Entry)=>references.get(e.ref)||e.ref
  const words=text.trim().toLowerCase()
  const rows=entries.filter(e=>(!account||e.ledger===account)&&(!flow||(flow==='in')===(e.delta>0))&&(!from||dayOf(e)>=from)&&(!to||dayOf(e)<=to)
-  &&(!words||[e.memo,e.other,e.ledger,reference(e),Math.abs(e.delta).toFixed(2)].some(v=>v.toLowerCase().includes(words))))
+  &&(!words||[e.memo,e.other,e.ledger,e.person||'',e.note||'',e.channel||'',reference(e),Math.abs(e.delta).toFixed(2)].some(v=>v.toLowerCase().includes(words))))
  const filtered=!!(text||account||flow||from||to)
- return <Report title="Account statement · INR" rows={rows.map(e=>({date:dayOf(e),account:e.ledger,description:e.memo,other:e.other,amount:e.delta,reference:reference(e)}))}>
+ return <Report title="Account statement · INR" rows={rows.map(e=>({date:dayOf(e),account:e.ledger,description:e.memo,to_or_from:e.person||e.other,note:e.note||'',amount:e.delta,reference:reference(e)}))}>
  <div className="filters" role="search"><label>Search<input type="search" value={text} placeholder="Description, amount, reference" onChange={e=>search(e.target.value)}/></label>
  <label>Account<select value={account} onChange={e=>pick(e.target.value)}><option value="">All accounts</option>{accounts.map(a=><option key={a.account_number} value={a.account_number}>{a.kind} · {a.account_number}</option>)}</select></label>
  <label>Money<select value={flow} onChange={e=>choose(e.target.value)}><option value="">In and out</option><option value="in">In</option><option value="out">Out</option></select></label>

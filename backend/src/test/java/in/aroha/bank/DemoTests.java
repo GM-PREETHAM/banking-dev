@@ -27,6 +27,8 @@ class DemoTests {
     @Autowired Identity identity;
     @Autowired Limiter limiter;
     @Autowired JdbcTemplate db;
+    @Autowired VisitorSignIn door;
+    @Autowired Kyc kyc;
 
     @BeforeEach
     void setUp() throws Exception {
@@ -55,9 +57,9 @@ class DemoTests {
 
     @Test
     void visitorsPayWithoutACodeAndCanCloseAMonth() throws Exception {
-        var paid = bank.command(CUSTOMER::toString, new BankCommand(UUID.randomUUID(), "Transfer", "410000000001", "410000000003", "500", null, null, null, null, null, null));
+        var paid = bank.command(CUSTOMER::toString, new BankCommand(UUID.randomUUID(), "Transfer", "410000000001", "410000000003", "500", null, null, null, null, null, null, null, null, null, null, null));
         assertNull(paid.get("error"));
-        bank.command(ADMIN::toString, new BankCommand(UUID.randomUUID(), "End of day", null, null, null, null, null, null, "30", null, null));
+        bank.command(ADMIN::toString, new BankCommand(UUID.randomUUID(), "End of day", null, null, null, null, null, null, "30", null, null, null, null, null, null, null));
         balanced();
         assertEquals(2, count("loan_installment where paid is not null"));
         assertEquals(1, count("instruction where operation='RD' and state='settled'"));
@@ -108,5 +110,68 @@ class DemoTests {
         assertNotNull(identity.start(new Identity.Input("demo-admin", "a-long-enough-password", null), request, null).get("error"));
         request.setServletPath("/api/register");
         assertTrue(identity.start(new Identity.Input("newcomer", "a-long-enough-password", " "), request, null).get("error").contains("closed"));
+    }
+
+    /** Opens or switches to an account the way the website does, and returns who is now signed in. */
+    UUID enter(UUID from, String role, String name, String pin) throws Exception {
+        var request = new MockHttpServletRequest("POST", "/api/demo");
+        java.security.Principal user = from == null ? null : from::toString;
+        door.enter(new VisitorSignIn.Choice(role, name, pin), user, request, new org.springframework.mock.web.MockHttpServletResponse());
+        var context = (org.springframework.security.core.context.SecurityContext) request.getSession().getAttribute("SPRING_SECURITY_CONTEXT");
+        return UUID.fromString(context.getAuthentication().getName());
+    }
+
+    UUID visitor(String name) throws Exception { limiter.clear(); return enter(null, "OPEN", name, "482915"); }
+    String savings(UUID id) { return db.queryForObject("select account_number from account where customer_id=? and kind='Savings'", String.class, id); }
+    String payId(UUID id) { return db.queryForObject("select pay_id from customer where id=?", String.class, id); }
+
+    java.util.Map<String, String> send(UUID who, UUID key, String action, String source, String target, String amount, UUID ref, String pin, String reason) throws Exception {
+        return bank.command(who::toString, new BankCommand(key, action, source, target, amount, ref, null, reason, action.equals("End of day") ? "1" : null, null, null, pin, null, null, null, null));
+    }
+
+    @Test
+    void twoVisitorsCanPayEachOther() throws Exception {
+        UUID asha = visitor("Asha Rao"), vikram = visitor("Vikram");
+        assertEquals("Vikram", bank.who(asha::toString, payId(vikram) + "@AROHA").get("name"));
+        assertNotNull(send(asha, UUID.randomUUID(), "Pay", savings(asha), payId(vikram), "500", null, "111222", null).get("error"));
+        assertNull(send(asha, UUID.randomUUID(), "Pay", savings(asha), payId(vikram), "500", null, "482915", null).get("error"));
+        assertEquals(0, ledger.balance(savings(vikram)).compareTo(new java.math.BigDecimal("100500")));
+        assertEquals(1, count("notice where owner=? and message like 'You received ₹500.00 from Asha Rao%'", vikram));
+        balanced();
+    }
+
+    @Test
+    void visitorsStaffOnlyReachTheirOwnCustomer() throws Exception {
+        UUID asha = visitor("Asha"), vikram = visitor("Vikram");
+        UUID staff = enter(asha, "STAFF", null, null), admin = enter(staff, "ADMIN", null, null);
+        assertEquals(asha, enter(admin, "CUSTOMER", null, null));
+        assertThrows(Invalid.class, () -> send(staff, UUID.randomUUID(), "Freeze", savings(vikram), null, null, null, null, null));
+        assertThrows(Invalid.class, () -> send(STAFF, UUID.randomUUID(), "Freeze", savings(vikram), null, null, null, null, null));
+        assertThrows(Invalid.class, () -> send(staff, UUID.randomUUID(), "Freeze", "410000000001", null, null, null, null, null));
+        assertEquals(2, ((java.util.List<?>) bank.view(staff::toString).get("accounts")).size());
+        assertEquals(5, ((java.util.List<?>) bank.view(STAFF::toString).get("accounts")).size());
+        assertEquals(0, kyc.queue(staff::toString).size());
+        assertEquals(1, kyc.queue(STAFF::toString).size());
+
+        UUID sent = UUID.randomUUID();
+        assertNull(send(asha, sent, "Pay", savings(asha), payId(vikram), "900", null, "482915", null).get("error"));
+        assertThrows(Invalid.class, () -> send(staff, UUID.randomUUID(), "Reverse", null, null, null, sent, null, "I want it back"));
+        UUID foreign = db.queryForObject("select id from instruction where operation='Reversal' and state='pending'", UUID.class);
+        assertThrows(Invalid.class, () -> send(admin, UUID.randomUUID(), "Approve reversal", null, null, null, foreign, null, null));
+        assertThrows(Invalid.class, () -> { for (int i = 0; i < 70; i++) { limiter.clear(); send(admin, UUID.randomUUID(), "End of day", null, null, null, null, null, null); } });
+        balanced();
+    }
+
+    @Test
+    void visitorsAreClearedAndCannotSkipThePin() throws Exception {
+        assertThrows(Invalid.class, () -> enter(null, "OPEN", "Asha", "123456"));
+        assertThrows(Invalid.class, () -> enter(null, "OPEN", "<b>", "482915"));
+        UUID asha = visitor("Asha");
+        enter(asha, "STAFF", null, null);
+        assertNotNull(send(asha, UUID.randomUUID(), "Withdrawal", savings(asha), null, "500", null, null, null).get("error"));
+        assertNotNull(identity.replace(new Identity.Check("000000"), asha::toString).get("error"));
+        data.reset();
+        assertEquals(0, count("customer where tenant is not null"));
+        assertEquals(0, count("identity_login where customer_id=?", asha));
     }
 }

@@ -22,6 +22,10 @@ A banking demo you can try online or run on your own computer. Customers open ac
 - **Fraud limits.** Daily transfer and withdrawal limits, and a lower limit for new recipients until the next business day.
 - **Loans with EMIs.** Each installment is split into principal and interest, with a late fee when missed and early repayment.
 - **Payments and deposits.** Transfers, saved payees, scheduled payments, fixed deposits and recurring deposits. Withdrawals, transfers and new schedules need a fresh code.
+- **Pay IDs and QR codes.** Customers send and request money with an ID such as `ravi@aroha`, or by scanning a code. The name is shown before anything is paid, and a six-digit PIN approves it.
+- **Instant updates.** Money and notifications appear on the other person's open page without a refresh.
+- **Other banks and bills.** IMPS, NEFT and RTGS style transfers of up to ₹25,00,000, and bill payments. No real payment network or biller is connected. NEFT settles at end of day, and a payment the other bank cannot place is returned.
+- **Loan applications.** Personal, home, vehicle, education and business loans, with an income check before staff see them.
 - **Receipts, notifications and search.** Every payment has a reference number, a status and a PDF receipt. Statements can be searched, filtered and saved as PDF or CSV.
 - **Risk alerts.** High-value payments, rapid requests, repeated failed sign-ins and new browsers are flagged for review.
 
@@ -123,6 +127,8 @@ Set-Location frontend; node verify.mjs --kyc; Set-Location ..
 ```
 
 Add --layout to capture only the public screens. Set AROHA_URL to test another local port. Screenshots are stored in .tools.
+
+`node verify-phones.mjs` opens two customers on two phone-sized browsers. They pay each other by QR code and money request, and it also checks bank transfers, bills and loans.
 
 ## Put it online
 

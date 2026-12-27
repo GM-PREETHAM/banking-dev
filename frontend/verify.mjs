@@ -34,7 +34,7 @@ async function next(old){
 }
 async function enroll(p,role){
  const login='qa-'+randomUUID().slice(0,10),password=randomUUID()
- await click(p,'Create a demo account')
+ await click(p,'Create an account')
  await p.fill('#login',login);await p.fill('#password',password)
  if(role){
  const invitation=execFileSync('powershell.exe',['-NoProfile','-ExecutionPolicy','Bypass','-File','../invite.ps1','-Role',role],{encoding:'utf8',windowsHide:true}).trim().split(/\s+/).at(-1)
@@ -62,14 +62,14 @@ try{
   assert.equal((await p.request.get(url+'/api/cases')).status(),403)
   await click(p,'Profile');await p.getByText('Complete your profile').click()
   await shot(p,'profile',375)
-  const name='Demo '+Array.from(a.login.slice(3),x=>String.fromCharCode(65+x.charCodeAt(0)%26)).join('')
+  const name='Asha '+Array.from(a.login.slice(3),x=>String.fromCharCode(65+x.charCodeAt(0)%26)).join('')
   for(const [field,value] of Object.entries({name,dob:'1998-10-20',address:'12 Sample Road Bengaluru',pin:'560001'}))await p.fill('[name='+field+']',value)
   await p.check('[name=consent]');await click(p,'Submit for review')
   await p.locator('.kyc summary').filter({hasText:'Awaiting review'}).waitFor()
   const staff=await page()
   await enroll(staff,'STAFF');await click(staff,'Verification')
   assert.equal((await staff.request.get(url+'/api/kyc')).status(),403)
-  for(const decision of ['Request changes','Approve demo']){
+  for(const decision of ['Request changes','Approve profile']){
    await click(staff,'Refresh verification')
    const entry=staff.locator('.kyc summary').filter({hasText:name})
    await entry.click()
@@ -85,8 +85,8 @@ try{
    }
   }
   await p.reload();await click(p,'Profile')
-  await p.locator('.kyc summary').filter({hasText:'Demo verified'}).waitFor()
-  await click(p,'Overview')
+  await p.locator('.kyc summary').filter({hasText:'Verified'}).waitFor()
+  await click(p,'Home')
   const view=async t=>(await t.request.get(url+'/api/bank')).json()
   async function cmd(t,action,fields={},fail=false){
    const token=(await (await t.request.get(url+'/api/token')).json()).token
@@ -109,10 +109,10 @@ try{
   await cmd(p,'FD',{source,amount:'10'},true)
   await cmd(staff,'Unfreeze',{source})
   await cmd(p,'FD',{source,amount:'61000'},true)
-  for(const action of ['FD','RD','Loan'])await cmd(p,action,{source,amount:'1000',term:'3'})
+  for(const action of ['FD','RD','Loan'])await cmd(p,action,{source,amount:'1000',term:'3',loan:{kind:'Personal',purpose:'Home repairs',employment:'Salaried',income:'60000',obligations:'0'}})
   const loan=(await view(p)).orders.find(o=>o.operation==='Loan')
   await cmd(staff,'Approve',{ref:loan.id});await cmd(p,'Repay',{source,ref:loan.id})
-  await click(p,'Overview');await p.getByText('₹58,000.00').first().waitFor()
+  await click(p,'Home');await p.getByText('₹58,000.00').first().waitFor()
   await shot(p,'suite-mobile',375);await shot(p,'suite',1280)
   await click(staff,'Accounts');await shot(staff,'branch',1280)
   console.log('Account lifecycle, deposit, replay denial, overdraft denial, FD, RD, loan and repayment passed')
@@ -122,12 +122,12 @@ try{
   await click(p,'Payments');await p.getByText('Add a payee').click()
   await p.fill('[name=name]','Nobody');await p.fill('[name=payee]','999999999999')
   await click(p,'Save payee');await click(p,'Confirm request')
-  await p.getByText('Enter another active demo account.').waitFor()
+  await p.getByText('Enter another active account.').waitFor()
   await cmd(p,'Save payee',{target:source,name:'Me'},true)
   await click(p,'Statement')
   const [pdf]=await Promise.all([p.waitForEvent('download'),click(p,'Download PDF')])
   assert.equal(readFileSync(await pdf.path()).subarray(0,5).toString(),'%PDF-')
-  await click(p,'Overview');await p.locator('.flow .bar.in').last().waitFor()
+  await click(p,'Home');await p.locator('.flow .bar.in').last().waitFor()
   await p.locator('.flow .month').last().hover();await p.locator('.flow .tip').getByText('In ₹61,000.00').waitFor()
   await shot(p,'flow-mobile',375);await p.setViewportSize({width:1280,height:820})
   console.log('Payee checks, PDF statement and monthly chart passed')
@@ -150,9 +150,9 @@ try{
   // A second customer receives a large transfer, which staff approve and an administrator later reverses.
   const send=async(t,path,data)=>{const {token}=await (await t.request.get(url+'/api/token')).json();const r=await (await t.request.post(url+'/api/'+path,{headers:{'X-CSRF-TOKEN':token},data})).json();assert.ok(!r.error,path+' '+r.error)}
   const other=await page();await enroll(other)
-  await send(other,'kyc',{name:'Ravi Demo',dob:'1998-10-20',address:'12 Sample Road',pin:'560001',evidence:'Demo passport',consent:true})
+  await send(other,'kyc',{name:'Ravi Kumar',dob:'1998-10-20',address:'12 Sample Road',pin:'560001',evidence:'Passport',consent:true})
   const cases=await (await staff.request.get(url+'/api/cases')).json()
-  await send(staff,'cases',{id:cases.find(c=>c.full_name==='Ravi Demo').id,state:'verified',note:''})
+  await send(staff,'cases',{id:cases.find(c=>c.full_name==='Ravi Kumar').id,state:'verified',note:''})
   await cmd(other,'Open',{target:'Savings'});const theirs=(await view(other)).accounts[0].account_number;await cmd(staff,'Activate',{source:theirs})
   await click(p,'Payments');await p.getByText('Add a payee').click();await p.fill('[name=name]','Ravi');await p.fill('[name=payee]',theirs)
   await click(p,'Save payee');await click(p,'Confirm request');await p.getByText('New · Up to ₹10,000').waitFor()
@@ -161,7 +161,7 @@ try{
   await click(p,'Refresh banking');await click(p,'Pay Ravi');await p.fill('.suite form [name=amount]','50000')
   await click(p,'Review request');await p.fill('dialog [name=code]',otp(a.secret));await click(p,'Confirm request');await p.getByText('Saved · Transfer').waitFor()
   assert.deepEqual((await view(p)).accounts.map(x=>x.available),[5799.99,2100.01])
-  await click(p,'Overview');await p.getByText('₹50,000.00 on hold').waitFor()
+  await click(p,'Home');await p.getByText('₹50,000.00 on hold').waitFor()
   await click(staff,'Requests');await staff.getByRole('button',{name:'Approve',exact:true}).first().click();await click(staff,'Confirm request');await staff.getByText('Saved · Approve').waitFor()
   assert.equal((await view(other)).accounts[0].balance,50000)
   await staff.getByRole('button',{name:'Reverse',exact:true}).first().click();await staff.fill('dialog [name=name]','Sent to the wrong person')
@@ -188,7 +188,7 @@ try{
   console.log('KYC return, correction, approval, persistence and access boundaries passed')
  }else if(process.argv.includes('--layout')){
   await shot(p,'compact',320)
-  await click(p,'Create a demo account')
+  await click(p,'Create an account')
   await shot(p,'registration',390)
   assert.deepEqual(errors,[])
   console.log('Layout passed')
@@ -203,9 +203,9 @@ try{
  await click(p,'Create local code')
  await p.locator('[name=code]').first().waitFor()
  await p.getByRole('button',{name:'Confirm code'}).waitFor()
- const value=readFileSync('../.tools/demo-'+channel+'.txt','utf8').split(' ').at(-1)
+ const value=readFileSync('../.tools/code-'+channel+'.txt','utf8').split(' ').at(-1)
  await p.locator('[name=code]').first().fill(value);await click(p,'Confirm code')
- await p.getByText('Demo code confirmed.').waitFor()
+ await p.getByText('Code confirmed.').waitFor()
  }
  console.log('Responsive, MFA enrollment, customer access boundary and both local contacts passed')
  const q=await page()

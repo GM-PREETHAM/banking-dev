@@ -8,7 +8,6 @@ import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.UUID;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
@@ -35,8 +34,8 @@ class Loans {
         this.notices = notices;
     }
 
-    static void checkTerms(BigDecimal amount, int months) {
-        check(Set.of(3, 6, 12).contains(months), "Choose a loan term of 3, 6 or 12 months.");
+    static void checkTerms(BigDecimal amount, int months, int longest) {
+        check(months >= 3 && months <= longest, "Choose a loan term of 3 to " + longest + " months.");
         check(amount.compareTo(MINIMUM) >= 0, "Loans start at " + Ledger.money(MINIMUM) + ".");
     }
 

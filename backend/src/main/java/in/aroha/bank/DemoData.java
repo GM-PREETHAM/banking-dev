@@ -64,12 +64,13 @@ class DemoData {
     /** Removes everything except the owner's own sign-in. */
     private void clear() throws Exception {
         db.execute("""
-            truncate journal,loan_installment,instruction,schedule,notice,accrual,day_close,bank_command,payee,risk_alert,kyc_case,account restart identity
+            truncate money_request,beneficiary,loan_application,journal,loan_installment,instruction,schedule,notice,accrual,day_close,bank_command,payee,risk_alert,kyc_case,account restart identity
             """);
-        String visitors = "not exists(select 1 from identity_login o where o.customer_id=%s and o.role<>'CUSTOMER' and o.customer_id not in (?,?,?))";
+        String visitors = "not exists(select 1 from identity_login o where o.customer_id=%s and o.role<>'CUSTOMER' and o.customer_id not in (?,?,?)"
+            + " and not exists(select 1 from customer t where t.id=o.customer_id and t.tenant is not null))";
         db.update("delete from device_session d where " + visitors.formatted("d.owner_id"), CUSTOMER, STAFF, ADMIN);
         db.update("delete from login_event e where " + visitors.formatted("e.customer_id"), CUSTOMER, STAFF, ADMIN);
-        db.update("delete from identity_login l where l.role='CUSTOMER' or l.customer_id in (?,?,?)", CUSTOMER, STAFF, ADMIN);
+        db.update("delete from identity_login l where l.role='CUSTOMER' or l.customer_id in (?,?,?) or l.customer_id in (select id from customer where tenant is not null)", CUSTOMER, STAFF, ADMIN);
         db.update("delete from customer c where not exists(select 1 from identity_login l where l.customer_id=c.id)");
         db.execute("alter sequence demo_number restart with 410000000010");
 
@@ -81,21 +82,22 @@ class DemoData {
 
     private void people() {
         db.update("update bank_day set business_date=current_date-?", DAYS);
-        person(CUSTOMER, "Ananya Demo", "verified");
-        person(STAFF, "Demo staff", "pending");
-        person(ADMIN, "Demo admin", "pending");
+        person(CUSTOMER, "Ananya Rao", "verified");
+        person(STAFF, "Branch staff", "pending");
+        person(ADMIN, "Bank administrator", "pending");
         // No password matches '!', and a blank authenticator cannot sign in.
         DemoMode.SHARED.forEach((role, id) -> db.update(
             "insert into identity_login(customer_id,login,password_hash,otp_secret,last_step,role) values(?,?,'!','',0,?)",
             id, "demo-" + role.toLowerCase(), role));
         UUID ravi = UUID.randomUUID(), landlord = UUID.randomUUID();
-        person(ravi, "Ravi Demo", "verified");
-        person(landlord, "Lakshmi Demo", "verified");
+        person(ravi, "Ravi Kumar", "verified");
+        person(landlord, "Lakshmi Iyer", "verified");
         account(CUSTOMER, SAVINGS, "Savings", "active");
         account(CUSTOMER, CURRENT, "Current", "active");
         account(ravi, RAVI, "Savings", "active");
         account(landlord, RENT, "Current", "active");
         account(ravi, "410000000005", "Current", "pending");
+        db.update("update customer set pay_id=case id when ? then 'ananya' when ? then 'ravi' else 'lakshmi' end where id in (?,?,?)", CUSTOMER, ravi, CUSTOMER, ravi, landlord);
         payee("Ravi", RAVI);
         payee("House rent", RENT);
     }
@@ -138,9 +140,9 @@ class DemoData {
             """, UUID.randomUUID(), CUSTOMER, SAVINGS, twice, STAFF);
 
         UUID applicant = UUID.randomUUID();
-        person(applicant, "Meera Demo", "pending");
+        person(applicant, "Meera Nair", "pending");
         db.update("""
-            insert into kyc_case(customer_id,full_name,birth_date,address,pin,evidence) values(?,'Meera Demo','1996-04-12','12 Sample Road, Bengaluru','560001','Demo passport')
+            insert into kyc_case(customer_id,full_name,birth_date,address,pin,evidence) values(?,'Meera Nair','1996-04-12','12 Sample Road, Bengaluru','560001','Passport')
             """, applicant);
     }
 

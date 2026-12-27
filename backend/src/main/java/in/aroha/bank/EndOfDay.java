@@ -23,19 +23,26 @@ class EndOfDay {
     private final Loans loans;
     private final Schedules schedules;
     private final Notices notices;
+    private final BankTransfers bankTransfers;
+    private final Visitors visitors;
 
-    EndOfDay(JdbcTemplate db, Ledger ledger, Products products, Loans loans, Schedules schedules, Notices notices) {
+    EndOfDay(JdbcTemplate db, Ledger ledger, Products products, Loans loans, Schedules schedules, Notices notices,
+            BankTransfers bankTransfers, Visitors visitors) {
         this.db = db;
         this.ledger = ledger;
         this.products = products;
         this.loans = loans;
         this.schedules = schedules;
         this.notices = notices;
+        this.bankTransfers = bankTransfers;
+        this.visitors = visitors;
     }
 
     @Transactional
     public void run(UUID admin, int days) {
         check(days == 1 || days == 30, "Close 1 or 30 days.");
+        // Online, the calendar is shared, so visitors cannot run it far ahead.
+        check(!visitors.managed(admin) || !ledger.exists("select 1 where bank_date()+?>current_date+62", days), "The bank's date is already two months ahead.");
         closeDays(admin, days);
     }
 
@@ -55,6 +62,7 @@ class EndOfDay {
 
     private void closeDay(UUID admin) {
         LocalDate day = ledger.today();
+        int settled = bankTransfers.settle();
         accrueSavings(day);
         BigDecimal interest = day.plusDays(1).getDayOfMonth() == 1 ? creditSavings() : BigDecimal.ZERO;
         db.update("update bank_day set business_date=business_date+1");
@@ -62,7 +70,7 @@ class EndOfDay {
         int matured = products.payMatured();
         int[] emis = loans.collectDue();
         int collected = emis[0] + products.collectInstallments();
-        int payments = schedules.run();
+        int payments = settled + schedules.run();
         boolean balanced = ledger.reconcile().stream().allMatch(row -> (Boolean) row.get("ok"));
         db.update("insert into day_close(day,closed_by,payments,collected,missed,matured,interest,balanced) values(?,?,?,?,?,?,?,?)",
             day, admin, payments, collected, emis[1], matured, interest, balanced);

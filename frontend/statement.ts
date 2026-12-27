@@ -1,3 +1,4 @@
+import {NOTICE,site} from './Notice'
 import {asDate,dayOf,showDay,type Account,type Entry,type Order} from './types'
 const paise=(n:number)=>Math.round(n*100)
 const money=(p:number)=>(p/100).toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2})
@@ -10,7 +11,7 @@ export async function downloadStatement(login:string,accounts:Account[],entries:
  const text=(value:string,x:number,align:'left'|'right'='left')=>pdf.text(value,x,y,{align})
  function heading(){
   pdf.setFont('helvetica','bold');pdf.setFontSize(9)
-  text('Date',left);text('Description',42);text('Other account',85);text('Amount (INR)',158,'right');text('Balance (INR)',right,'right')
+  text('Date',left);text('Description',42);text('To or from',85);text('Amount (INR)',158,'right');text('Balance (INR)',right,'right')
   pdf.setDrawColor(160);pdf.line(left,y+2,right,y+2)
   pdf.setFont('helvetica','normal');y+=7
  }
@@ -18,7 +19,7 @@ export async function downloadStatement(login:string,accounts:Account[],entries:
  pdf.setFont('helvetica','normal');pdf.setFontSize(10)
  y+=7;text('Account statement for '+login,left);text('Created '+new Date().toLocaleDateString('en-IN',{dateStyle:'medium'}),right,'right')
  if(from||to){y+=5;text((from?'From '+showDay(from):'Up to')+(to?(from?' to ':' ')+showDay(to):''),left)}
- y+=5;pdf.setTextColor(110);text('Demo only. Simulated money, not a real bank document.',left);pdf.setTextColor(0)
+ if(site.online){y+=5;pdf.setTextColor(110);text(NOTICE,left);pdf.setTextColor(0)}
  for(const account of accounts){
   const history=entries.filter(e=>e.ledger===account.account_number).sort((a,b)=>a.id-b.id)
   const rows=history.filter(e=>(!from||dayOf(e)>=from)&&(!to||dayOf(e)<=to))
@@ -30,7 +31,7 @@ export async function downloadStatement(login:string,accounts:Account[],entries:
   for(const e of rows){
    if(y>bottom){pdf.addPage();y=20;heading()}
    balance+=paise(e.delta)
-   text(asDate(dayOf(e)).toLocaleDateString('en-IN'),left);text(e.memo,42);text(e.other,85);text(money(paise(e.delta)),158,'right');text(money(balance),right,'right')
+   text(asDate(dayOf(e)).toLocaleDateString('en-IN'),left);text(e.memo.slice(0,24),42);text((e.person||e.other).slice(0,26),85);text(money(paise(e.delta)),158,'right');text(money(balance),right,'right')
    y+=6
   }
   if(!rows.length){text('No transactions yet.',left);y+=6}
@@ -52,6 +53,6 @@ export async function downloadReceipt(order:Order,lines:[string,string][]){
   pdf.setFont('helvetica','normal');pdf.text(label,15,y);pdf.setFont('helvetica','bold');pdf.text(parts,133,y,{align:'right'})
   y+=5*parts.length+4
  }
- pdf.setFont('helvetica','normal');pdf.setTextColor(110);pdf.text('Demo only. Simulated money, not a real bank document.',15,y+6)
+ if(site.online){pdf.setFont('helvetica','normal');pdf.setTextColor(110);pdf.text(NOTICE,15,y+6)}
  pdf.save('Aroha receipt '+(order.reference||order.id)+'.pdf')
 }

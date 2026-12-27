@@ -10,17 +10,20 @@ import org.springframework.stereotype.Component;
 @Component
 class Notices {
     private final JdbcTemplate db;
+    private final Live live;
 
-    Notices(JdbcTemplate db) {
+    Notices(JdbcTemplate db, Live live) {
         this.db = db;
+        this.live = live;
     }
 
     void tell(UUID owner, String message) {
         db.update("insert into notice(owner,message) values(?,?)", owner, message);
+        live.push(owner, message);
     }
 
     void tellAccountOwner(String account, String message) {
-        db.update("insert into notice(owner,message) select customer_id,? from account where account_number=?", message, account);
+        for (UUID owner : db.queryForList("select customer_id from account where account_number=?", UUID.class, account)) tell(owner, message);
     }
 
     List<Map<String, Object>> of(UUID owner) {

@@ -25,7 +25,9 @@ class Identity {
     private final String dummy = passwords.encode(UUID.randomUUID().toString());
     private final DemoMode demo;
     private final Limiter limiter;
-    Identity(JdbcTemplate db, Factor factor, Notices notices, DemoMode demo, Limiter limiter) { this.db=db; this.factor=factor; this.notices=notices; this.demo=demo; this.limiter=limiter; }
+    private final Visitors visitors;
+    private final Live live;
+    Identity(JdbcTemplate db, Factor factor, Notices notices, DemoMode demo, Limiter limiter, Visitors visitors, Live live) { this.db=db; this.factor=factor; this.notices=notices; this.demo=demo; this.limiter=limiter; this.visitors=visitors; this.live=live; }
 
     record Input(String login,String password,String invitation) {}
     record Check(String code) {}
@@ -67,7 +69,7 @@ class Identity {
         request.changeSessionId();
         if(registering){
             if(demo.online() && Objects.toString(input.invitation(),"").isBlank())
-                return Map.of("error","New accounts are closed in the online demo. Use the demo buttons instead.");
+                return Map.of("error","Staff sign-ups are closed. Use Open an account instead.");
             String hash=hash(password);
             if(account!=null) return failure;
             if(input.invitation()!=null && !input.invitation().isBlank()){
@@ -183,6 +185,7 @@ class Identity {
         if(blocked(id)||!fresh(id,r.code()))return failure;
         db.update("update identity_login set password_hash=? where customer_id=?",hash(r.password()),id);
         db.update("update device_session set revoked=true where owner_id=?",id);
+        live.close(id);
         alert(id,"Password recovered");
         audit(id,"Password recovered");
         return Map.of("recovery",rotate(id));
@@ -197,7 +200,7 @@ class Identity {
     @PostMapping("/recovery") @Transactional(rollbackFor=Exception.class)
     Map<String,String> replace(@RequestBody Check check,Principal user) throws Exception {
         UUID id=UUID.fromString(user.getName());
-        if(demo.shared(id)||limited()||blocked(id)||!fresh(id,check.code()))return Map.of("error","Wait for a fresh authenticator code and try again.");
+        if(visitors.managed(id)||limited()||blocked(id)||!fresh(id,check.code()))return Map.of("error","Wait for a fresh authenticator code and try again.");
         audit(id,"Recovery key replaced");
         return Map.of("recovery",rotate(id));
     }
@@ -205,9 +208,9 @@ class Identity {
     @PostMapping("/revoke")
     Map<String,Boolean> revoke(@RequestBody Device d,Principal user,HttpSession session){
         UUID id=UUID.fromString(user.getName());
-        if(demo.shared(id))return Map.of("ok",false);
+        if(visitors.managed(id))return Map.of("ok",false);
         int changed=db.update("update device_session set revoked=true where owner_id=? and id=? and id<>? and not revoked",id,d.id(),session.getAttribute("device"));
-        if(changed==1)audit(id,"Session revoked");
+        if(changed==1){audit(id,"Session revoked");live.close(id);}
         return Map.of("ok",changed==1);
     }
     record Contact(String channel,String address){}
@@ -218,10 +221,10 @@ class Identity {
             return Map.of("error","Local delivery is disabled.");
         if(limited() || c.address()==null || !(("email".equals(c.channel()) && c.address().matches("[a-zA-Z0-9._-]{1,40}@example[.]test"))
             || ("mobile".equals(c.channel()) && c.address().matches("00000[0-9]{5}"))))
-            return Map.of("error","Use a demo address and wait a minute between repeated attempts.");
+            return Map.of("error","Use an address in the format shown and wait a minute between repeated attempts.");
         String code=String.format(Locale.ROOT,"%06d",new SecureRandom().nextInt(1000000));
         session.setAttribute("contact",new Challenge(c,digest(code),now()+120));
-        java.nio.file.Files.writeString(java.nio.file.Path.of(".tools","demo-"+c.channel()+".txt"),c.address()+" "+code);
+        java.nio.file.Files.writeString(java.nio.file.Path.of(".tools","code-"+c.channel()+".txt"),c.address()+" "+code);
         return Map.of("ok","true");
     }
     @PostMapping("/confirm")
@@ -234,36 +237,38 @@ class Identity {
         if(c==null||c.expires()<=now()||!MessageDigest.isEqual(c.digest(),digest(input.code())))return Map.of("error","Code expired or incorrect. Request another.");
         UUID id=UUID.fromString(user.getName());
         db.update("email".equals(c.contact().channel())?"update identity_login set email_demo=? where customer_id=?":"update identity_login set mobile_demo=? where customer_id=?",c.contact().address(),id);
-        audit(id,"Demo "+c.contact().channel()+" confirmed");
+        audit(id,("email".equals(c.contact().channel())?"Email":"Mobile")+" confirmed");
         return Map.of("ok","true");
     }
     @GetMapping("/alerts")
-    List<Map<String,Object>> alerts(){
-        return db.queryForList("select a.id,l.login,a.reason,a.opened from risk_alert a join identity_login l on l.customer_id=a.owner_id where reviewed_at is null order by opened desc limit 50");
+    List<Map<String,Object>> alerts(Principal user){
+        return db.queryForList("select a.id,l.login,a.reason,a.opened from risk_alert a join identity_login l on l.customer_id=a.owner_id join customer c on c.id=a.owner_id where reviewed_at is null and c.tenant is not distinct from ?::uuid order by opened desc limit 50",visitors.tenant(UUID.fromString(user.getName())));
     }
     record Review(long id){}
     @PostMapping("/review")
     Map<String,Boolean> review(@RequestBody Review r,Principal user){
         UUID id=UUID.fromString(user.getName());
-        int n=db.update("update risk_alert set reviewed_by=?, reviewed_at=now() where id=? and reviewed_at is null and owner_id<>?",id,r.id(),id);
+        int n=db.update("update risk_alert set reviewed_by=?, reviewed_at=now() where id=? and reviewed_at is null and owner_id<>? and owner_id in (select id from customer where tenant is not distinct from ?::uuid)",id,r.id(),id,visitors.tenant(id));
         if(n==1)audit(id,"Reviewed alert "+r.id());
         return Map.of("ok",n==1);
     }
+    private String name(UUID id){return db.queryForObject("select display_name from customer where id=?",String.class,id);}
     @GetMapping("/me")
     Map<String,Object> profile(Principal user,HttpSession session){
         UUID id=UUID.fromString(user.getName());
         // Visitors share these accounts, so they must not see each other's browsers or activity.
-        if(demo.shared(id))return Map.of("login",db.queryForObject("select login from identity_login where customer_id=?",String.class,id),"demo",true,
+        if(visitors.managed(id))return Map.of("name",name(id),"login",db.queryForObject("select login from identity_login where customer_id=?",String.class,id),"demo",true,"private",visitors.tenant(id)!=null,
             "details",db.queryForMap("select role,email_demo,mobile_demo from identity_login where customer_id=?",id),"devices",List.of(),"history",List.of());
-        return Map.of("login",db.queryForObject("select login from identity_login where customer_id=?",String.class,id),
+        return Map.of("name",name(id),"login",db.queryForObject("select login from identity_login where customer_id=?",String.class,id),
             "details",db.queryForMap("select role,email_demo,mobile_demo from identity_login where customer_id=?",id),
             "devices",db.queryForList("select id,label,seen,id=? as current_device from device_session where owner_id=? and not revoked and seen>now()-interval '10 minutes' and started>now()-interval '8 hours' order by started desc",session.getAttribute("device"),id),
-            "history",db.queryForList("select action,occurred_at from login_event where customer_id=? order by id desc limit 5",id));
+            "history",db.queryForList("select regexp_replace(action,'^Demo ','') as action,occurred_at from login_event where customer_id=? order by id desc limit 5",id));
     }
     @PostMapping("/exit")
     void exit(Principal user,HttpSession session){
         db.update("update device_session set revoked=true where id=?",session.getAttribute("device"));
         audit(UUID.fromString(user.getName()),"Signed out");
+        live.close(UUID.fromString(user.getName()));
         session.invalidate();
         SecurityContextHolder.clearContext();
     }
